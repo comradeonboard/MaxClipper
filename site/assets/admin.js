@@ -172,7 +172,7 @@
     dashboardView.classList.remove("hidden");
     $("demo-badge").classList.toggle("hidden", !demo);
     $("dash-subtitle").textContent = demo
-      ? "Preview data — connect Supabase to see real visitors."
+      ? "Preview data - connect Supabase to see real visitors."
       : "Live numbers from your app.";
   }
 

@@ -46,7 +46,7 @@
       const key = cfg.supabaseAnonKey || "";
 
       if (!url || !key) {
-        msg.textContent = "The waiting list is not connected yet — please check back soon.";
+        msg.textContent = "The waiting list is not connected yet - please check back soon.";
         msg.className = "form-msg warn";
         return;
       }

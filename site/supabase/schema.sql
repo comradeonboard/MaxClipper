@@ -1,4 +1,4 @@
--- Max Clipper site + admin dashboard — Supabase schema
+-- Max Clipper site + admin dashboard - Supabase schema
 -- 1. Create a free project at https://supabase.com
 -- 2. Open SQL Editor -> New query -> paste this whole file -> Run
 -- 3. In Authentication -> Providers -> Email, make sure Email is enabled

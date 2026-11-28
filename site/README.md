@@ -1,11 +1,11 @@
-# Max Clipper — website + admin dashboard
+# Max Clipper - website + admin dashboard
 
 This folder is a **static site** for GitHub Pages. It does not contain the video app.
 It gives you:
 
-- `index.html` — public landing page with pricing, FAQ and a waiting list
-- `admin.html` — private admin dashboard with login, visitor stats, jobs, signups and payments
-- `supabase/schema.sql` — the database tables and security rules the dashboard reads from
+- `index.html` - public landing page with pricing, FAQ and a waiting list
+- `admin.html` - private admin dashboard with login, visitor stats, jobs, signups and payments
+- `supabase/schema.sql` - the database tables and security rules the dashboard reads from
 
 Everything works with **₦0 monthly cost** using free tiers.
 
@@ -32,7 +32,7 @@ Open `assets/config.js` and set:
 ```js
 appUrl: "https://your-public-app-url",        // later, from Cloudflare Tunnel or Render
 supabaseUrl: "https://xxxx.supabase.co",      // from Supabase → Settings → API
-supabaseAnonKey: "eyJ...",                    // the "anon / public" key — safe in browser code
+supabaseAnonKey: "eyJ...",                    // the "anon / public" key - safe in browser code
 proCheckoutUrl: "",                           // your Paystack payment link, when ready
 paystackPublicKey: "",                        // pk_test_... or pk_live_...
 demo: false,
@@ -59,4 +59,4 @@ The dashboard currently **reads** from Supabase. The video app still needs to **
 | `payment` | a Paystack payment was verified |
 
 That wiring (login, usage limits, Paystack webhook) is the next phase of work. Until then
-the real dashboard will show empty tables — which is correct and expected.
+the real dashboard will show empty tables - which is correct and expected.
