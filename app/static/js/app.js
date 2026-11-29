@@ -638,13 +638,17 @@
         card.querySelector('[data-role="progress-detail"]').classList.add('hidden');
         renderClips(card, task.clips || []);
         notifyCompletion(task, card);
+        if (window.refreshBillingStatus) window.refreshBillingStatus();
         state.pollTimer && clearInterval(state.pollTimer);
       } else if (status === 'failed' || status === 'error') {
         setCardStatus(card, 'failed');
         card.querySelector('[data-role="progress-detail"]').classList.add('hidden');
         const errBanner = card.querySelector('[data-role="error-banner"]');
         errBanner.classList.remove('hidden');
-        card.querySelector('[data-role="error-text"]').textContent = task.error || 'Something went wrong.';
+        const errorText = task.error_code === 'YOUTUBE_BOT_DETECTION'
+          ? (task.error_cause || 'This wasn’t your link or your account. YouTube blocked our server. We’ve credited this job back to you.')
+          : (task.error_cause || task.error || 'Something went wrong.');
+        card.querySelector('[data-role="error-text"]').textContent = errorText;
         state.pollTimer && clearInterval(state.pollTimer);
       } else if (status === 'cancelled') {
         setCardStatus(card, 'cancelled');

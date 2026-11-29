@@ -625,7 +625,7 @@ def _run_async(coro):
 
 # ── Pipeline worker ──
 
-def run_processing_pipeline(task_id: str, req: ProcessRequest):
+def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""):
     """Background worker executing the complete pipeline with structured logging."""
     start_time = time.time()
     # Track lifecycle: queued -> running -> done/failed/interrupted/cancelled
@@ -653,6 +653,8 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest):
         tasks_state[task_id]["progress"] = 0
         tasks_state[task_id]["heartbeat"] = time.time()
         tasks_state[task_id]["error"] = classified["title"]  # Use error title as the main error message
+        tasks_state[task_id]["error_code"] = classified["code"]
+        tasks_state[task_id]["error_cause"] = classified["cause"]
         tasks_state[task_id]["error_detail"] = classified["technical_detail"]
         tasks_state[task_id]["suggested_fix"] = classified["fix_action"]
         
@@ -941,6 +943,17 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest):
         tasks_state[task_id]["clips"] = rendered_clips
         _save_tasks()
 
+        # Quota is charged only after real clips exist. Failed jobs never count.
+        if user_id:
+            try:
+                track_event(user_id, "job_completed", {
+                    "task_id": task_id,
+                    "source": "url" if req.url else "file",
+                    "clips": len(rendered_clips),
+                })
+            except Exception as e:
+                pipeline_logger.warning(f"[{task_id}] Could not record completed job for quota: {e}")
+
         # Cleanup temp audio (only if we downloaded it for Whisper)
         if 'audio_path' in locals() and audio_path and Path(audio_path).exists():
             try:
@@ -987,8 +1000,10 @@ def serve_index():
 
 
 @app.post("/api/process")
-def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTasks):
+def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTasks, request: Request):
     """Start background video clipping pipeline."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
     # Deduplicate: same video ID + same settings while a job is queued or running.
     # Normalize youtu.be, youtube.com/watch, shorts and ?si= links to the video ID.
     video_id = _extract_video_id(req.url) if req.url else None
@@ -1020,13 +1035,15 @@ def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTask
     _active_workers[task_id] = os.getpid()
     _check_and_clear_orphan_tasks()
     _save_tasks()
-    background_tasks.add_task(run_processing_pipeline, task_id, req)
+    background_tasks.add_task(run_processing_pipeline, task_id, req, user_id)
     return {"success": True, "task_id": task_id}
 
 
 @app.post("/api/upload")
-async def upload_file_endpoint(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+async def upload_file_endpoint(background_tasks: BackgroundTasks, request: Request, file: UploadFile = File(...)):
     """Upload a local video file directly into system."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
     contents = await file.read()
     result = save_uploaded_file(contents, file.filename)
     
@@ -1056,7 +1073,7 @@ async def upload_file_endpoint(background_tasks: BackgroundTasks, file: UploadFi
                 aspect="9:16",
                 caption_style="pop-bold",
                 framing="auto",
-            ))
+            ), user_id)
         except Exception as e:
             tasks_state[task_id]["status"] = "failed"
             tasks_state[task_id]["error"] = str(e)
@@ -1281,8 +1298,10 @@ def cancel_task_endpoint(task_id: str):
 
 
 @app.post("/api/tasks/resume/{task_id}")
-def resume_task_endpoint(task_id: str, background_tasks: BackgroundTasks):
+def resume_task_endpoint(task_id: str, background_tasks: BackgroundTasks, request: Request):
     """Resume an INTERRUPTED job by re-running it with the same settings."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
     state = tasks_state.get(task_id)
     if not state:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -1320,7 +1339,7 @@ def resume_task_endpoint(task_id: str, background_tasks: BackgroundTasks):
     }
     _active_workers[new_id] = os.getpid()
     _save_tasks()
-    background_tasks.add_task(run_processing_pipeline, new_id, req)
+    background_tasks.add_task(run_processing_pipeline, new_id, req, user_id)
     return {"success": True, "task_id": new_id, "resumed_from": task_id}
 
 

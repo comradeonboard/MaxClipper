@@ -102,9 +102,11 @@ def track_event(user_id: str, event_type: str, metadata: dict = None):
 
 
 def job_count(user_id: str) -> int:
+    # Only successfully rendered clips count. Failed YouTube jobs are never
+    # charged to the user's free trial or paid quota.
     status, rows = sb_get(
         "/rest/v1/events?select=id&user_id=eq." + user_id +
-        "&event_type=eq.job_started&limit=1000"
+        "&event_type=eq.job_completed&limit=1000"
     )
     return len(rows) if status == 200 else 0
 
