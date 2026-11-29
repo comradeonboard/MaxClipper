@@ -45,7 +45,7 @@ demo: false,
 
 In Paystack dashboard, open **Settings -> Webhooks** and add this URL:
 
-`https://maxclipper-wlnk.onrender.com/api/billing/webhook`
+`https://maxclippertool.onrender.com/api/billing/webhook`
 
 Select the `charge.success`, `subscription.renewed`, `subscription.expired`, `subscription.cancelled` and `invoice.payment_failed` events. The webhook is what upgrades a user after payment.
 
