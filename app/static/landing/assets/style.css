@@ -171,6 +171,12 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dash-head h1 { font-size: 2rem; }
 .dash-actions { display: flex; gap: 8px; }
 .demo-badge { font-size: .7rem; vertical-align: middle; background: #ffcb6b; color: #241a00; padding: 3px 9px; border-radius: 999px; }
+.worker-pill { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: .78rem; }
+.worker-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.worker-pill.online { color: #7ee2a8; border-color: rgba(126,226,168,.35); }
+.worker-pill.online::before { background: #7ee2a8; box-shadow: 0 0 8px rgba(126,226,168,.7); }
+.worker-pill.offline { color: #ff9a9a; border-color: rgba(255,154,154,.35); }
+.worker-pill.offline::before { background: #ff9a9a; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
 .stat-label, .stat-foot { display: block; font-size: .78rem; color: var(--muted); }

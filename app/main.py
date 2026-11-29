@@ -26,8 +26,9 @@ from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
-    track_event, create_event, latest_remote_status, remote_tasks_for_user,
-    find_active_remote_job, AUTH_EXEMPT_PATHS, is_admin_email,
+    track_event, create_event, sb_get, latest_remote_status,
+    remote_tasks_for_user, find_active_remote_job,
+    AUTH_EXEMPT_PATHS, is_admin_email,
 )
 
 REMOTE_URL_WORKER = os.getenv("REMOTE_URL_WORKER", "") == "1"
@@ -444,7 +445,7 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
     return {"success": False, "error": last_err or "Metadata fetch failed"}
 
 
-async def _download_audio_from_url(url: str, work_dir: str = "", progress_callback=None) -> str:
+async def _download_audio_from_url(url: str, work_dir: str = "", progress_callback=None, error_holder: dict = None) -> str:
     """Download low-bitrate audio (~64 kbps) from a URL for analysis only.
 
     Each job gets its OWN work directory so two same-link jobs can never
@@ -477,11 +478,15 @@ async def _download_audio_from_url(url: str, work_dir: str = "", progress_callba
     try:
         res = await _run_subprocess_async(cmd, timeout=180.0, label="audio-download")
         if res["timed_out"]:
+            if error_holder is not None:
+                error_holder["raw"] = "Audio download timed out after 180 seconds"
             pipeline_logger.warning("Audio download timed out (180s)")
             return ""
         if res["returncode"] == 0 and Path(audio_path).exists():
             return audio_path
         err = res["stderr"].decode("utf-8", errors="replace")[:500] if res["stderr"] else "Unknown error"
+        if error_holder is not None:
+            error_holder["raw"] = err
         pipeline_logger.error(f"Audio download failed: {err}")
         try:
             Path(audio_path).unlink(missing_ok=True)
@@ -489,6 +494,8 @@ async def _download_audio_from_url(url: str, work_dir: str = "", progress_callba
             pass
         return ""
     except Exception as e:
+        if error_holder is not None:
+            error_holder["raw"] = str(e)
         pipeline_logger.error(f"Audio download error: {e}")
         return ""
 
@@ -777,39 +784,40 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
                     audio_path = ""
             elif req.url:
                 # Step 3: Try YouTube URL audio download (last resort)
+                audio_error = {}
                 try:
-                    audio_path = _run_async(_download_audio_from_url(req.url, str(OUTPUTS_DIR / f"work_{task_id}")))
+                    audio_path = _run_async(_download_audio_from_url(
+                        req.url,
+                        str(OUTPUTS_DIR / f"work_{task_id}"),
+                        error_holder=audio_error,
+                    ))
                 except Exception as e:
                     pipeline_logger.error(f"[{task_id}] Audio download exception: {e}")
+                    audio_error["raw"] = str(e)
                     audio_path = ""
             else:
                 audio_path = ""
 
             if not audio_path:
-                # Determine error type and user message
-                err_msg = ""
+                raw_error = audio_error.get("raw", "") if req.url else ""
                 if not source_video and not req.url:
-                    err_msg = "No internet connection."
+                    message = "No video source was provided."
                 elif source_video and not Path(source_video).exists():
-                    err_msg = "FFmpeg could not read the video."
+                    raw_error = raw_error or "FFmpeg could not read the video file."
+                    message = "Could not read the uploaded video."
                 elif req.url:
-                    err_msg = "YouTube blocked the download. Run `maxclipper update` and try again."
+                    message = "Could not download this video."
                 else:
-                    err_msg = "Audio download failed. Run `maxclipper update` and try again."
+                    message = "Could not prepare audio for captions."
 
-                # Save full error to log file
+                # Save the raw yt-dlp/FFmpeg error for diagnostics only.
                 import platformdirs
                 log_dir = platformdirs.user_log_dir("MaxClipper")
                 os.makedirs(log_dir, exist_ok=True)
                 log_path = Path(log_dir) / f"job-{task_id}.log"
                 with open(log_path, "a") as f:
-                    f.write(f"\n--- Audio download error ---\n{err_msg}\n--- End ---\n")
-                tasks_state[task_id]["status"] = "failed"
-                tasks_state[task_id]["error"] = err_msg
-                # No audio available for transcription
-                trans_res = {"success": False, "words": [], "is_mock": False}
-                tasks_state[task_id]["transcript_words"] = []
-                pipeline_logger.error(f"[{task_id}] {err_msg}")
+                    f.write(f"\n--- Audio download error ---\n{message}\n{raw_error}\n--- End ---\n")
+                fail_with(message, raw_error, "downloading")
                 return  # EXIT EARLY: no audio, no transcription possible
             else:
                 # Audio is available — extract transcript words
@@ -1220,37 +1228,24 @@ async def _janitor_loop():
 
 
 @app.get("/api/validate")
-async def validate_endpoint(request: Request, url: str = "", client: str = "", visitor: str = "", pot: str = ""):
-    """Validate a YouTube URL. Admins can request verbose diagnostics."""
+async def validate_endpoint(url: str = ""):
+    """Validate a YouTube URL for the Create screen."""
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
     import re
-    import urllib.parse
     yt_re = re.compile(
         r"^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{6,}",
         re.IGNORECASE,
     )
     if not yt_re.match(url):
         return {"success": False, "error": "That does not look like a YouTube link."}
-    user = getattr(request.state, "user", None)
-    admin = bool(user and is_admin_email(user.get("email", "")))
     try:
         cmd = [
             _ytdlp_bin(), "--no-playlist", "--skip-download", "--dump-json",
             "--socket-timeout", "20", "--js-runtimes", "node",
         ]
-        if admin:
-            cmd.append("-vv")
         cmd += youtube_cookie_args()
         cmd += youtube_pot_args()
-        if client and client in ("android", "android_vr", "web", "web_embedded", "web_safari", "mweb", "tv", "tv_embedded", "ios"):
-            cmd += ["--extractor-args", f"youtube:player_client={client}"]
-        if admin and visitor:
-            safe_visitor = urllib.parse.quote(visitor, safe="")
-            cmd += ["--extractor-args", f"youtube:visitor_data={safe_visitor}"]
-        if admin and pot:
-            safe_pot = urllib.parse.quote(pot, safe="")
-            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs%2B{safe_pot}"]
         cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
         if res["returncode"] == 0:
@@ -1262,49 +1257,9 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
                 "duration": data.get("duration", 0),
                 "thumbnail": data.get("thumbnail", ""),
             }
-        if admin:
-            return {
-                "success": False,
-                "error": "yt-dlp failed",
-                "error_detail": res["stderr"].decode("utf-8", errors="replace")[-6000:],
-            }
-    except Exception as e:
-        if admin:
-            return {"success": False, "error": "yt-dlp failed", "error_detail": str(e)}
+    except Exception:
+        pass
     return {"success": True, "title": url, "duration": 0, "thumbnail": ""}
-
-
-@app.get("/api/debug/head")
-async def debug_head(request: Request, url: str = "", respond_with: str = ""):
-    """Admin-only network check for hosted video fallbacks."""
-    user = getattr(request.state, "user", None)
-    if not (user and is_admin_email(user.get("email", ""))):
-        raise HTTPException(status_code=404, detail="Not found")
-    import requests
-    if not url.startswith("http://") and not url.startswith("https://"):
-        raise HTTPException(status_code=400, detail="url is required")
-    try:
-        headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            ),
-            "Accept": "application/json,text/plain,*/*",
-        }
-        if respond_with:
-            headers["x-respond-with"] = respond_with
-        res = requests.get(url, headers=headers, timeout=60, allow_redirects=True)
-        return {
-            "status": res.status_code,
-            "final_url": res.url[:300],
-            "content_length": res.headers.get("Content-Length"),
-            "content_type": res.headers.get("Content-Type"),
-            "body": res.text[:500],
-            "has_yt_attestation": ("ytAtN(" in res.text or "ytAtR" in res.text),
-        }
-    except Exception as e:
-        return {"status": 0, "error": str(e)[:300]}
 
 
 @app.get("/api/tasks")
@@ -1314,6 +1269,62 @@ def list_tasks_endpoint(request: Request):
     user_id = user.get("id", "")
     remote = remote_tasks_for_user(user_id) if REMOTE_URL_WORKER else []
     return {"tasks": remote + list(tasks_state.values())}
+
+
+@app.get("/api/worker/status")
+def worker_status_endpoint(request: Request):
+    """Admin-only health check for the private URL worker."""
+    user = getattr(request.state, "user", {}) or {}
+    if not is_admin_email(user.get("email", "")):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    from datetime import datetime, timezone
+
+    status, rows = sb_get(
+        "/rest/v1/events?select=created_at,metadata&event_type=eq.worker_heartbeat"
+        "&order=created_at.desc&limit=1"
+    )
+    heartbeat = rows[0] if status == 200 and rows else {}
+    meta = heartbeat.get("metadata") or {}
+    last_seen = heartbeat.get("created_at", "")
+    age_seconds = None
+    if last_seen:
+        try:
+            stamp = datetime.fromisoformat(str(last_seen).replace("Z", "+00:00"))
+            age_seconds = max(0, int(time.time() - stamp.timestamp()))
+        except Exception:
+            age_seconds = None
+
+    terminal = {"completed", "failed", "cancelled", "interrupted"}
+    _, status_rows = sb_get(
+        "/rest/v1/events?select=metadata&event_type=eq.url_job_status"
+        "&order=created_at.desc&limit=1000"
+    )
+    done_ids = {
+        str((row.get("metadata") or {}).get("task_id", ""))
+        for row in status_rows
+        if (row.get("metadata") or {}).get("status") in terminal
+    }
+    queue_status, queued_rows = sb_get(
+        "/rest/v1/events?select=metadata&event_type=eq.url_job_queued"
+        "&order=created_at.asc&limit=1000"
+    )
+    queued = 0
+    if queue_status == 200:
+        queued = sum(
+            1 for row in queued_rows
+            if str((row.get("metadata") or {}).get("task_id", "")) not in done_ids
+        )
+
+    return {
+        "enabled": REMOTE_URL_WORKER,
+        "online": age_seconds is not None and age_seconds <= 180,
+        "age_seconds": age_seconds,
+        "last_seen": last_seen,
+        "hostname": str(meta.get("hostname") or ""),
+        "queued_jobs": queued,
+        "cookies_ready": bool(meta.get("cookies_ready")),
+    }
 
 
 @app.post("/api/tasks/cancel/{task_id}")

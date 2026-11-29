@@ -1242,8 +1242,7 @@ body {
    collapse the status chips instead of letting them drop to a second line. */
 .app-bar-inner {
   flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: visible;
 }
 
 @media (max-width: 1440px) {
@@ -1264,10 +1263,7 @@ body {
   .app-bar-logo-text { display: none; }            /* icon only saves ~90 px */
   .app-bar-logo { gap: 0; flex: 0 0 auto; }
   .app-bar-logo-icon { margin-right: var(--space-1); }
-  .app-bar-tabs { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .app-bar-tabs::-webkit-scrollbar { display: none; }
-  .app-bar-tab { flex: 1 0 auto; padding: var(--space-2) var(--space-3); font-size: 0.78rem; white-space: nowrap; }
-  .app-bar-status { flex: 0 0 auto; gap: var(--space-2); }
+  .app-bar-status { flex: 0 0 auto; gap: var(--space-2); margin-left: auto; }
   .app-bar-status .status-chip:not(.ready) { display: none; }
   .status-chip { font-size: 0.6rem; padding: 2px 6px; }
   .status-chip svg { width: 10px; height: 10px; }
@@ -1284,10 +1280,9 @@ body {
 @media (max-width: 480px) {
   .app-bar { height: 52px; }
   .app-bar-inner { gap: var(--space-1); padding: 0 var(--space-2); }
-  .app-bar-status { display: none; }
-  .app-bar-tabs { gap: 2px; }
-  .app-bar-tab { padding: var(--space-2); font-size: 0.75rem; }
-  .main-content { padding: var(--space-4) var(--space-3) 96px; }
+  .app-bar-status { display: flex; gap: 4px; margin-left: auto; }
+  .app-bar-status .chip-secondary { display: none; }
+  .main-content { padding: var(--space-4) var(--space-3) 40px; }
   .headline-block h1 { font-size: 1.4rem; }
   .headline-block p { font-size: 0.875rem; }
   .card { padding: var(--space-4); }

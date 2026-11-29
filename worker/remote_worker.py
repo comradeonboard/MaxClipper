@@ -268,6 +268,29 @@ def record_completed(user_id: str, task_id: str, clip_count: int) -> None:
     })
 
 
+def post_heartbeat() -> None:
+    status, _ = sb_post("/rest/v1/events", {
+        "event_type": "worker_heartbeat",
+        "metadata": {
+            "hostname": socket.gethostname(),
+            "cookies_ready": bool(YOUTUBE_COOKIES_PATH),
+            "bucket": BUCKET,
+            "version": "1",
+        },
+    })
+    if status in (200, 201):
+        print("[worker] heartbeat sent", flush=True)
+
+
+def heartbeat_loop() -> None:
+    while True:
+        try:
+            post_heartbeat()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60)
+
+
 def process_job(row: dict, meta: dict) -> None:
     task_id = str(meta.get("task_id") or "")
     user_id = str(meta.get("user_id") or "")
@@ -350,6 +373,23 @@ def process_job(row: dict, meta: dict) -> None:
     print(f"[worker] finished {task_id}: {state.get('status')}", flush=True)
 
 
+def cleanup_old_heartbeats() -> None:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
+    path = (
+        "/rest/v1/events?select=id&event_type=eq.worker_heartbeat"
+        "&created_at=lt." + quote(cutoff.isoformat(), safe="") + "&limit=1000"
+    )
+    status, rows = sb_get(path)
+    if status != 200 or not isinstance(rows, list):
+        return
+    removed = 0
+    for row in rows:
+        if sb_delete("/rest/v1/events?id=eq." + str(row.get("id"))) in (200, 204):
+            removed += 1
+    if removed:
+        print(f"[worker] cleaned {removed} old heartbeats", flush=True)
+
+
 def cleanup_old_clips() -> None:
     status, files = sb_post(f"/storage/v1/object/list/{BUCKET}", {
         "prefix": "url-jobs/",
@@ -376,6 +416,7 @@ def main() -> None:
     if not SUPABASE_URL or not SERVICE_KEY:
         raise SystemExit("Supabase credentials are missing.")
     ensure_bucket()
+    threading.Thread(target=heartbeat_loop, daemon=True, name="worker-heartbeat").start()
     print(f"[worker] YouTube cookies: {'ready' if YOUTUBE_COOKIES_PATH else 'missing'}", flush=True)
     print(f"[worker] polling every {POLL_SECONDS}s", flush=True)
     while True:
@@ -383,6 +424,7 @@ def main() -> None:
             global _cleanup_at
             if time.time() - _cleanup_at > 3600:
                 cleanup_old_clips()
+                cleanup_old_heartbeats()
                 _cleanup_at = time.time()
             for row, meta in queued_jobs():
                 process_job(row, meta)
