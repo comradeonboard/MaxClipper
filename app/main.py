@@ -1232,12 +1232,21 @@ async def debug_head(request: Request, url: str = ""):
     if not url.startswith("http://") and not url.startswith("https://"):
         raise HTTPException(status_code=400, detail="url is required")
     try:
-        res = requests.head(url, timeout=25, allow_redirects=True)
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json,text/plain,*/*",
+        }
+        res = requests.get(url, headers=headers, timeout=25, allow_redirects=True)
         return {
             "status": res.status_code,
             "final_url": res.url[:300],
             "content_length": res.headers.get("Content-Length"),
             "content_type": res.headers.get("Content-Type"),
+            "body": res.text[:500],
         }
     except Exception as e:
         return {"status": 0, "error": str(e)[:300]}
