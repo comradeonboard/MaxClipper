@@ -45,6 +45,20 @@ create table if not exists public.waitlist (
 create index if not exists events_created_at_idx on public.events (created_at desc);
 create index if not exists events_type_idx on public.events (event_type);
 
+-- Security-definer helper avoids recursive RLS checks.
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (
+    select 1 from public.admin_emails
+    where email = auth.jwt() ->> 'email'
+  );
+$$;
+
 alter table public.admin_emails enable row level security;
 alter table public.profiles enable row level security;
 alter table public.events enable row level security;
@@ -55,27 +69,27 @@ alter table public.waitlist enable row level security;
 drop policy if exists "admin reads admin emails" on public.admin_emails;
 create policy "admin reads admin emails" on public.admin_emails
   for select to authenticated
-  using (auth.jwt() ->> 'email' in (select email from public.admin_emails));
+  using (public.is_admin());
 
 drop policy if exists "admin reads profiles" on public.profiles;
 create policy "admin reads profiles" on public.profiles
   for select to authenticated
-  using (auth.jwt() ->> 'email' in (select email from public.admin_emails));
+  using (public.is_admin());
 
 drop policy if exists "admin reads events" on public.events;
 create policy "admin reads events" on public.events
   for select to authenticated
-  using (auth.jwt() ->> 'email' in (select email from public.admin_emails));
+  using (public.is_admin());
 
 drop policy if exists "admin reads payments" on public.payments;
 create policy "admin reads payments" on public.payments
   for select to authenticated
-  using (auth.jwt() ->> 'email' in (select email from public.admin_emails));
+  using (public.is_admin());
 
 drop policy if exists "admin reads waitlist" on public.waitlist;
 create policy "admin reads waitlist" on public.waitlist
   for select to authenticated
-  using (auth.jwt() ->> 'email' in (select email from public.admin_emails));
+  using (public.is_admin());
 
 -- Visitors can join the waiting list, but cannot read other people's emails.
 drop policy if exists "anyone can join waitlist" on public.waitlist;
