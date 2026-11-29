@@ -294,6 +294,24 @@
         <h2 class="settings-title">Settings</h2>
         <p class="body-md text-secondary">Coming soon: theme, output folder, quality presets, and more.</p>
       </div>
+      <div class="card connected-accounts-card" id="connected-accounts-card">
+        <h2 class="settings-title">Connected accounts</h2>
+        <p class="body-md text-secondary">Connect your own account to publish clips directly from Max Clipper.</p>
+        <div class="connected-list">
+          <div class="connected-row">
+            <div class="connected-icon">YT</div>
+            <div class="connected-meta">
+              <strong>YouTube</strong>
+              <span id="yt-account-status">Checking...</span>
+            </div>
+            <button type="button" class="connect-button hidden" id="yt-settings-connect">Connect</button>
+            <button type="button" class="connect-button ghost hidden" id="yt-settings-disconnect">Disconnect</button>
+          </div>
+        </div>
+        <p class="body-sm text-secondary connected-note">
+          Clips are always published to the account you connect here. Nothing is posted to our channels.
+        </p>
+      </div>
     </section>
   </main>
 

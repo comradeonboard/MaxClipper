@@ -90,6 +90,18 @@ def serve_admin():
     return FileResponse(STATIC_DIR / "landing" / "admin.html")
 
 
+@app.get("/privacy", response_class=FileResponse)
+def serve_privacy():
+    """Public privacy policy for OAuth consent and user trust."""
+    return FileResponse(STATIC_DIR / "landing" / "privacy.html")
+
+
+@app.get("/terms", response_class=FileResponse)
+def serve_terms():
+    """Public terms of service for OAuth consent and user trust."""
+    return FileResponse(STATIC_DIR / "landing" / "terms.html")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def serve_favicon():
     """Round favicon for the app."""

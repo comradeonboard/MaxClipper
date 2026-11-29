@@ -84,46 +84,76 @@
   });
 
   var connectBtn = document.getElementById('mc-connect-youtube');
+  var ytStatusEl = document.getElementById('yt-account-status');
+  var ytConnectSettings = document.getElementById('yt-settings-connect');
+  var ytDisconnectSettings = document.getElementById('yt-settings-disconnect');
+
+  async function connectYouTube() {
+    try {
+      var res = await fetch('/api/publish/youtube/connect', { headers: authHeaders() });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Could not connect YouTube.');
+      window.location.href = data.authorization_url;
+    } catch (err) {
+      alert(typeof err === 'string' ? err : err.message);
+    }
+  }
+
+  async function disconnectYouTube() {
+    if (!confirm('Disconnect this YouTube account?')) return false;
+    try {
+      var res = await fetch('/api/publish/youtube/disconnect', {
+        method: 'POST', headers: authHeaders()
+      });
+      if (!res.ok) {
+        var data = await res.json();
+        throw new Error(data.detail || 'Could not disconnect YouTube.');
+      }
+      alert('YouTube disconnected.');
+      await refreshYouTubeStatus();
+      return true;
+    } catch (err) {
+      alert(typeof err === 'string' ? err : err.message);
+      return false;
+    }
+  }
+
+  window.connectYouTube = connectYouTube;
+  window.disconnectYouTube = disconnectYouTube;
+
   if (connectBtn) {
     connectBtn.addEventListener('click', async function () {
       closeMenu();
-      if (connectBtn.dataset.connected === 'true') {
-        if (!confirm('Disconnect this YouTube account?')) return;
-        try {
-          await fetch('/api/publish/youtube/disconnect', {
-            method: 'POST', headers: authHeaders()
-          });
-          connectBtn.dataset.connected = 'false';
-          connectBtn.textContent = 'Connect YouTube';
-          alert('YouTube disconnected.');
-        } catch (err) {
-          alert(err.message);
-        }
-        return;
-      }
-      try {
-        var res = await fetch('/api/publish/youtube/connect', { headers: authHeaders() });
-        var data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Could not connect YouTube.');
-        window.location.href = data.authorization_url;
-      } catch (err) {
-        alert(err.message);
-      }
+      if (connectBtn.dataset.connected === 'true') await disconnectYouTube();
+      else await connectYouTube();
     });
   }
+  if (ytConnectSettings) ytConnectSettings.addEventListener('click', connectYouTube);
+  if (ytDisconnectSettings) ytDisconnectSettings.addEventListener('click', disconnectYouTube);
 
   async function refreshYouTubeStatus() {
-    if (!connectBtn) return;
     try {
       var res = await fetch('/api/publish/youtube/status', { headers: authHeaders() });
       var data = await res.json();
-      connectBtn.dataset.connected = data.connected ? 'true' : 'false';
-      connectBtn.textContent = data.connected
-        ? 'YouTube: ' + (data.channel_title || 'Connected')
-        : 'Connect YouTube';
+      var connected = Boolean(data.connected);
+      if (connectBtn) {
+        connectBtn.dataset.connected = connected ? 'true' : 'false';
+        connectBtn.textContent = connected
+          ? 'YouTube: ' + (data.channel_title || 'Connected')
+          : 'Connect YouTube';
+      }
+      if (ytStatusEl) {
+        ytStatusEl.textContent = connected
+          ? (data.channel_title || 'Connected')
+          : (data.youtube_ready === false ? 'Publishing not configured' : 'Not connected');
+      }
+      if (ytConnectSettings) ytConnectSettings.classList.toggle('hidden', connected);
+      if (ytDisconnectSettings) ytDisconnectSettings.classList.toggle('hidden', !connected);
     } catch (err) {
-      connectBtn.dataset.connected = 'false';
-      connectBtn.textContent = 'Connect YouTube';
+      if (connectBtn) {
+        connectBtn.dataset.connected = 'false';
+        connectBtn.textContent = 'Connect YouTube';
+      }
     }
   }
   window.refreshYouTubeStatus = refreshYouTubeStatus;
@@ -221,6 +251,9 @@
     document.querySelectorAll('.publish-control').forEach(function (el) {
       el.classList.toggle('hidden', !unlimited);
     });
+    if (ytStatusEl && !unlimited) ytStatusEl.textContent = 'Pro feature — upgrade to connect';
+    if (ytConnectSettings) ytConnectSettings.classList.toggle('hidden', !unlimited);
+    if (ytDisconnectSettings) ytDisconnectSettings.classList.add('hidden');
     return d;
   }
 

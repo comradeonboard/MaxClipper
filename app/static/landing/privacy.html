@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Privacy Policy — Max Clipper</title>
+  <meta name="description" content="How Max Clipper handles account, payment, video, and YouTube connection data.">
+  <link rel="icon" href="/favicon.ico">
+  <style>
+    :root{color-scheme:dark;--bg:#0b0d12;--card:#121620;--border:#262b38;--text:#eef1f7;--muted:#9aa3b5;--accent:#21d4c2}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    main{max-width:820px;margin:0 auto;padding:48px 20px 80px}a{color:var(--accent)}h1{font-size:2rem;margin:0 0 8px}h2{font-size:1.15rem;margin:32px 0 8px}p,li{color:var(--muted)}ul{padding-left:22px}.meta{color:var(--muted);margin-bottom:32px}.card{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:28px}.back{display:inline-block;margin-bottom:20px;text-decoration:none;font-weight:600}
+  </style>
+</head>
+<body>
+<main>
+  <a class="back" href="/">← Back to Max Clipper</a>
+  <div class="card">
+    <h1>Privacy Policy</h1>
+    <p class="meta">Last updated: 29 November 2026</p>
+
+    <p>Max Clipper turns videos into short vertical clips. This policy explains what information we handle when you use the hosted app at <a href="https://maxclippertool.onrender.com">maxclippertool.onrender.com</a>.</p>
+
+    <h2>Information we collect</h2>
+    <ul>
+      <li><strong>Account information:</strong> your email address and sign-in details, handled by Supabase Authentication.</li>
+      <li><strong>Usage information:</strong> job events such as started, completed, failed, and cancelled jobs, plus basic analytics such as page views.</li>
+      <li><strong>Video information:</strong> YouTube URLs or uploaded video files, captions, generated clips, and processing status.</li>
+      <li><strong>Payment information:</strong> subscription and payment status handled by Paystack. We do not store your card number or bank details.</li>
+      <li><strong>YouTube connection:</strong> if you choose to connect a YouTube account, we store an encrypted access token and refresh token so we can publish clips you ask us to publish. We read basic channel information to show the connected account.</li>
+    </ul>
+
+    <h2>How we use information</h2>
+    <p>We use this information only to provide Max Clipper: create accounts, process videos, show job progress, enforce free/pro limits, process payments, publish clips you explicitly ask to publish, and diagnose failures.</p>
+
+    <h2>YouTube API data</h2>
+    <p>We request YouTube permissions to upload videos you choose to publish and to read basic information about the channel you connect. Clips are published only when you click publish. We do not post to your channel automatically, and we do not upload your clips to our own channels.</p>
+
+    <h2>Storage and retention</h2>
+    <p>Generated clips are stored in a private Supabase Storage bucket and served to you through time-limited signed links. We remove old stored clips periodically. Encrypted YouTube tokens are stored in private storage and are removed when you disconnect. Job and analytics events are retained for service operation and troubleshooting.</p>
+
+    <h2>Sharing</h2>
+    <p>We do not sell your personal information. We use service providers including Supabase, Paystack, Render, and Google/YouTube APIs to operate the product. We do not publish your clips to third parties except the platform you explicitly choose when you click publish.</p>
+
+    <h2>Your choices</h2>
+    <p>You can disconnect your YouTube account at any time from Settings or the account menu. You can request deletion of your account and related data by emailing <a href="mailto:comradeonboard@gmail.com">comradeonboard@gmail.com</a>.</p>
+
+    <h2>Contact</h2>
+    <p>Questions about privacy or data deletion can be sent to <a href="mailto:comradeonboard@gmail.com">comradeonboard@gmail.com</a>.</p>
+  </div>
+</main>
+</body>
+</html>
