@@ -6,7 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, List
-from app.config import DOWNLOADS_DIR, UPLOADS_DIR
+from app.config import DOWNLOADS_DIR, UPLOADS_DIR, YOUTUBE_COOKIES_PATH
 
 def clean_filename(title: str) -> str:
     """Sanitize title for safe filesystem use."""
@@ -105,6 +105,7 @@ def download_youtube_video(url: str, progress_callback=None, audio_only: bool = 
         ydl_opts = {
             'extract_flat': False,
             'extractor_args': {'youtube': {'player_client': ['android', 'web', 'ios', 'tv_embedded', 'mweb']}},
+            'cookiefile': str(YOUTUBE_COOKIES_PATH) if YOUTUBE_COOKIES_PATH else None,
             'outtmpl': output_template,
             'noplaylist': True,
             'quiet': True,

@@ -16,7 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.config import (
-    BASE_DIR, OUTPUTS_DIR, CLIPS_DIR, DOWNLOADS_DIR, STATIC_DIR
+    BASE_DIR, OUTPUTS_DIR, CLIPS_DIR, DOWNLOADS_DIR, STATIC_DIR,
+    YOUTUBE_COOKIES_PATH, youtube_cookie_args,
 )
 from app.downloader import save_uploaded_file
 from app.transcriber import transcribe_audio
@@ -397,6 +398,7 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
             yt = _ytdlp_bin()
             cmd = [yt, "--no-playlist", "--skip-download", "--dump-json",
                    "--socket-timeout", "20", "--js-runtimes", "node"]
+            cmd += youtube_cookie_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
             cmd.append(url)
@@ -536,6 +538,7 @@ async def _download_sections(
             # Only pass js-runtimes when node is actually available.
             if shutil.which("node"):
                 cmd += ["--js-runtimes", "node"]
+            cmd += youtube_cookie_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
 
@@ -1158,8 +1161,10 @@ async def validate_endpoint(url: str = ""):
     try:
         cmd = [
             _ytdlp_bin(), "--no-playlist", "--skip-download", "--dump-json",
-            "--socket-timeout", "20", "--js-runtimes", "node", url,
+            "--socket-timeout", "20", "--js-runtimes", "node",
         ]
+        cmd += youtube_cookie_args()
+        cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=45.0, label="validate")
         if res["returncode"] == 0:
             import json as _json

@@ -140,3 +140,35 @@ if os.getenv("MAXCLIPPER_DATA_DIR"):
     USER_STATE_DIR = USER_DATA_DIR / "state"
     MAXCLIPPER_DATA_DIR = Path(os.getenv("MAXCLIPPER_DATA_DIR"))
     USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# Optional YouTube cookies for hosted/server use.
+# Render supplies YOUTUBE_COOKIES as a Netscape-format cookie file body.
+# Never log or expose the contents.
+# ---------------------------------------------------------------------------
+YOUTUBE_COOKIES_PATH = None
+_youtube_cookie_file = os.getenv("YOUTUBE_COOKIES_FILE", "").strip()
+_youtube_cookie_body = os.getenv("YOUTUBE_COOKIES", "")
+
+if _youtube_cookie_file:
+    _candidate = Path(_youtube_cookie_file)
+    if _candidate.exists():
+        YOUTUBE_COOKIES_PATH = _candidate
+elif _youtube_cookie_body:
+    try:
+        USER_STATE_DIR.mkdir(parents=True, exist_ok=True)
+        _candidate = USER_STATE_DIR / "youtube-cookies.txt"
+        _candidate.write_text(_youtube_cookie_body)
+        try:
+            _candidate.chmod(0o600)
+        except OSError:
+            pass
+        if _candidate.exists():
+            YOUTUBE_COOKIES_PATH = _candidate
+    except OSError:
+        YOUTUBE_COOKIES_PATH = None
+
+
+def youtube_cookie_args():
+    """yt-dlp CLI arguments for the configured YouTube cookie file."""
+    return ["--cookies", str(YOUTUBE_COOKIES_PATH)] if YOUTUBE_COOKIES_PATH else []
