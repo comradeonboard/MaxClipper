@@ -22,7 +22,7 @@
     .tab.active{background:rgba(124,92,255,.18);border-color:var(--accent);color:var(--text)}
     label{display:block;font-size:.85rem;color:var(--muted);margin:12px 0 6px}
     input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;
-      padding:12px 14px;font:inherit}
+      padding:12px 14px;font:inherit;font-size:16px}
     input:focus{outline:2px solid var(--accent);outline-offset:1px}
     button.primary{width:100%;margin-top:18px;padding:12px;border:0;border-radius:11px;cursor:pointer;font:inherit;
       font-weight:800;color:#fff;background:linear-gradient(135deg,var(--accent),#5b3fe8)}
@@ -30,6 +30,12 @@
     .msg.ok{color:var(--accent2)}
     .foot{text-align:center;color:var(--muted);font-size:.75rem;margin-top:18px}
     .foot a{color:var(--accent2)}
+    @media (max-width:480px){
+      .wrap{margin:4vh auto}
+      .card{padding:24px 20px;border-radius:16px}
+      h1{font-size:1.35rem}
+      .tab{font-size:.85rem}
+    }
   </style>
 </head>
 <body>
