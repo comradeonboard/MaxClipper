@@ -78,6 +78,12 @@ def serve_login():
     return FileResponse(STATIC_DIR / "login.html")
 
 
+@app.get("/admin", response_class=FileResponse)
+def serve_admin():
+    """Owner-only analytics dashboard."""
+    return FileResponse(STATIC_DIR / "landing" / "admin.html")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def serve_favicon():
     """Round favicon for the app."""

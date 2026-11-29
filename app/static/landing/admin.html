@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Max Clipper - Admin</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body class="admin-body">
+  <header class="site-header">
+    <div class="wrap nav">
+      <a class="brand" href="/"><span class="brand-mark">✂</span> Max Clipper</a>
+      <nav class="nav-links">
+        <a href="/">← Back to site</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap admin-wrap">
+    <!-- LOGIN -->
+    <section id="login-view" class="auth-card">
+      <div class="auth-icon">🔐</div>
+      <h1>Admin sign in</h1>
+      <p>Private dashboard - visitors, jobs, signups and revenue.</p>
+      <form id="login-form">
+        <label for="admin-email">Email</label>
+        <input id="admin-email" type="email" autocomplete="username" required placeholder="you@example.com">
+        <label for="admin-password">Password</label>
+        <input id="admin-password" type="password" autocomplete="current-password" required placeholder="••••••••">
+        <button class="btn btn-primary full" type="submit">Sign in</button>
+        <p id="login-msg" class="form-msg" role="alert"></p>
+      </form>
+      <button id="demo-btn" class="btn btn-ghost full" type="button">Preview with demo data</button>
+      <p class="tiny-note">Demo mode is a preview only. Add your Supabase URL and anon key in <code>assets/config.js</code> to see real data.</p>
+    </section>
+
+    <!-- DASHBOARD -->
+    <section id="dashboard-view" class="hidden">
+      <div class="dash-head">
+        <div>
+          <h1>Overview <span id="demo-badge" class="demo-badge hidden">DEMO DATA</span></h1>
+          <p id="dash-subtitle">Live numbers from your app.</p>
+        </div>
+        <div class="dash-actions">
+          <button id="refresh-btn" class="btn btn-ghost" type="button">Refresh</button>
+          <button id="logout-btn" class="btn btn-ghost" type="button">Sign out</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><span class="stat-label">Visitors today</span><strong id="stat-visitors-today">-</strong><span class="stat-foot">unique visitors</span></div>
+        <div class="stat"><span class="stat-label">Total visitors</span><strong id="stat-visitors">-</strong><span class="stat-foot">all time</span></div>
+        <div class="stat"><span class="stat-label">Jobs completed</span><strong id="stat-jobs">-</strong><span class="stat-foot">clips generated</span></div>
+        <div class="stat"><span class="stat-label">Revenue</span><strong id="stat-revenue">-</strong><span class="stat-foot">paid and verified</span></div>
+      </div>
+
+      <div class="panels">
+        <div class="panel">
+          <h2>Visitors (last 7 days)</h2>
+          <div id="bar-chart" class="bar-chart"></div>
+        </div>
+        <div class="panel">
+          <h2>Recent activity</h2>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>When</th><th>Event</th><th>Who</th><th>Detail</th></tr></thead>
+              <tbody id="events-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="panels">
+        <div class="panel">
+          <h2>Signups</h2>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>When</th><th>Email</th><th>Plan</th><th>Credits</th></tr></thead>
+              <tbody id="profiles-body"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Payments</h2>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>When</th><th>Reference</th><th>Amount</th><th>Status</th></tr></thead>
+              <tbody id="payments-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="assets/config.js"></script>
+  <script src="assets/admin.js"></script>
+</body>
+</html>

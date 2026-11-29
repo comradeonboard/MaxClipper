@@ -12,7 +12,8 @@
     'font:12px system-ui;color:#9aa3b5;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:calc(100% - 24px)}',
     '.mc-account span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.mc-account b{color:#eef1f7;font-weight:600}',
-    '.mc-account button{background:#262b38;border:0;color:#eef1f7;border-radius:999px;padding:5px 10px;cursor:pointer;font:12px system-ui;flex:0 0 auto}',
+    '.mc-account button,.mc-account a.admin-link{background:#262b38;border:0;color:#eef1f7;border-radius:999px;padding:5px 10px;cursor:pointer;font:12px system-ui;flex:0 0 auto;text-decoration:none}',
+    '.mc-account a.admin-link{background:#21d4c2;color:#06110f;font-weight:700}',
     '.mc-account button.up{background:#7c5cff;color:#fff}',
     '.mc-modal{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:rgba(0,0,0,.72);padding:12px}',
     '.mc-modal .box{width:min(440px,100%);background:#171b25;border:1px solid #262b38;',
@@ -26,7 +27,7 @@
     '@media (max-width: 480px){',
     '.mc-account{top:auto;bottom:12px;left:12px;right:12px;justify-content:center;padding:6px}',
     '.mc-account span{font-size:11px;max-width:52vw}',
-    '.mc-account button{padding:7px 10px;font-size:12px}',
+    '.mc-account button,.mc-account a.admin-link{padding:7px 10px;font-size:12px}',
     '.mc-modal .box{padding:22px;max-height:calc(100vh - 24px);overflow-y:auto}',
     '.mc-modal h2{font-size:1.2rem}',
     '.mc-modal button{padding:11px;font-size:13px}',
@@ -37,6 +38,7 @@
   var widget = document.createElement('div');
   widget.className = 'mc-account';
   widget.innerHTML = '<span id="mc-plan">Account</span>' +
+    '<a class="admin-link" id="mc-admin" href="/admin" style="display:none">Analytics</a>' +
     '<button class="up" id="mc-upgrade">Upgrade</button>' +
     '<button id="mc-logout">Log out</button>';
   document.body.appendChild(widget);
@@ -122,5 +124,6 @@
     document.getElementById('mc-plan').innerHTML = 'Hello, <b>' +
       (localStorage.getItem('mc_email') || 'creator') + '</b> &middot; ' + label;
     document.getElementById('mc-upgrade').style.display = unlimited ? 'none' : '';
+    document.getElementById('mc-admin').style.display = d.plan === 'admin' ? '' : 'none';
   }).catch(function () {});
 })();
