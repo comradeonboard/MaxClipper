@@ -26,8 +26,11 @@ from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
-    track_event, AUTH_EXEMPT_PATHS, is_admin_email,
+    track_event, create_event, latest_remote_status, remote_tasks_for_user,
+    find_active_remote_job, AUTH_EXEMPT_PATHS, is_admin_email,
 )
+
+REMOTE_URL_WORKER = os.getenv("REMOTE_URL_WORKER", "") == "1"
 
 app = FastAPI(
     title="Max Clipper",
@@ -625,7 +628,7 @@ def _run_async(coro):
 
 # ── Pipeline worker ──
 
-def run_processing_pipeline(task_id: str, req: ProcessRequest):
+def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""):
     """Background worker executing the complete pipeline with structured logging."""
     start_time = time.time()
     # Track lifecycle: queued -> running -> done/failed/interrupted/cancelled
@@ -653,6 +656,8 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest):
         tasks_state[task_id]["progress"] = 0
         tasks_state[task_id]["heartbeat"] = time.time()
         tasks_state[task_id]["error"] = classified["title"]  # Use error title as the main error message
+        tasks_state[task_id]["error_code"] = classified["code"]
+        tasks_state[task_id]["error_cause"] = classified["cause"]
         tasks_state[task_id]["error_detail"] = classified["technical_detail"]
         tasks_state[task_id]["suggested_fix"] = classified["fix_action"]
         
@@ -941,6 +946,17 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest):
         tasks_state[task_id]["clips"] = rendered_clips
         _save_tasks()
 
+        # Quota is charged only after real clips exist. Failed jobs never count.
+        if user_id:
+            try:
+                track_event(user_id, "job_completed", {
+                    "task_id": task_id,
+                    "source": "url" if req.url else "file",
+                    "clips": len(rendered_clips),
+                })
+            except Exception as e:
+                pipeline_logger.warning(f"[{task_id}] Could not record completed job for quota: {e}")
+
         # Cleanup temp audio (only if we downloaded it for Whisper)
         if 'audio_path' in locals() and audio_path and Path(audio_path).exists():
             try:
@@ -987,8 +1003,10 @@ def serve_index():
 
 
 @app.post("/api/process")
-def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTasks):
+def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTasks, request: Request):
     """Start background video clipping pipeline."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
     # Deduplicate: same video ID + same settings while a job is queued or running.
     # Normalize youtu.be, youtube.com/watch, shorts and ?si= links to the video ID.
     video_id = _extract_video_id(req.url) if req.url else None
@@ -1005,7 +1023,27 @@ def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTask
                         "already_processing": True,
                         "message": "Already processing this video",
                     }
+    if req.url and REMOTE_URL_WORKER:
+        existing_remote = find_active_remote_job(user_id, req.url)
+        if existing_remote:
+            return {
+                "success": True,
+                "task_id": existing_remote,
+                "already_processing": True,
+                "message": "Already processing this video",
+            }
     task_id = str(uuid.uuid4())[:8]
+    if req.url and REMOTE_URL_WORKER:
+        payload = req.model_dump() if hasattr(req, "model_dump") else req.dict()
+        queued = create_event(user_id, "url_job_queued", {
+            "task_id": task_id,
+            "user_id": user_id,
+            "status": "queued",
+            "payload": payload,
+        })
+        if not queued:
+            raise HTTPException(status_code=503, detail="Could not queue this job. Please try again.")
+        return {"success": True, "task_id": task_id, "remote": True}
     tasks_state[task_id] = {
         "task_id": task_id,
         "status": "queued",
@@ -1020,13 +1058,15 @@ def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTask
     _active_workers[task_id] = os.getpid()
     _check_and_clear_orphan_tasks()
     _save_tasks()
-    background_tasks.add_task(run_processing_pipeline, task_id, req)
+    background_tasks.add_task(run_processing_pipeline, task_id, req, user_id)
     return {"success": True, "task_id": task_id}
 
 
 @app.post("/api/upload")
-async def upload_file_endpoint(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
+async def upload_file_endpoint(background_tasks: BackgroundTasks, request: Request, file: UploadFile = File(...)):
     """Upload a local video file directly into system."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
     contents = await file.read()
     result = save_uploaded_file(contents, file.filename)
     
@@ -1056,7 +1096,7 @@ async def upload_file_endpoint(background_tasks: BackgroundTasks, file: UploadFi
                 aspect="9:16",
                 caption_style="pop-bold",
                 framing="auto",
-            ))
+            ), user_id)
         except Exception as e:
             tasks_state[task_id]["status"] = "failed"
             tasks_state[task_id]["error"] = str(e)
@@ -1078,8 +1118,13 @@ async def upload_file_endpoint(background_tasks: BackgroundTasks, file: UploadFi
 
 
 @app.get("/api/status/{task_id}")
-def get_task_status(task_id: str):
+def get_task_status(task_id: str, request: Request):
     """Poll pipeline processing status and generated clips."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
+    remote = latest_remote_status(task_id, user_id)
+    if remote and REMOTE_URL_WORKER:
+        return remote
     state = tasks_state.get(task_id)
     if not state:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -1180,6 +1225,7 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
     import re
+    import urllib.parse
     yt_re = re.compile(
         r"^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{6,}",
         re.IGNORECASE,
@@ -1200,9 +1246,11 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
         if client and client in ("android", "android_vr", "web", "web_embedded", "web_safari", "mweb", "tv", "tv_embedded", "ios"):
             cmd += ["--extractor-args", f"youtube:player_client={client}"]
         if admin and visitor:
-            cmd += ["--extractor-args", f"youtube:visitor_data={visitor}"]
+            safe_visitor = urllib.parse.quote(visitor, safe="")
+            cmd += ["--extractor-args", f"youtube:visitor_data={safe_visitor}"]
         if admin and pot:
-            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs+{pot}"]
+            safe_pot = urllib.parse.quote(pot, safe="")
+            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs%2B{safe_pot}"]
         cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
         if res["returncode"] == 0:
@@ -1227,7 +1275,7 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
 
 
 @app.get("/api/debug/head")
-async def debug_head(request: Request, url: str = ""):
+async def debug_head(request: Request, url: str = "", respond_with: str = ""):
     """Admin-only network check for hosted video fallbacks."""
     user = getattr(request.state, "user", None)
     if not (user and is_admin_email(user.get("email", ""))):
@@ -1244,28 +1292,48 @@ async def debug_head(request: Request, url: str = ""):
             ),
             "Accept": "application/json,text/plain,*/*",
         }
-        res = requests.get(url, headers=headers, timeout=25, allow_redirects=True)
+        if respond_with:
+            headers["x-respond-with"] = respond_with
+        res = requests.get(url, headers=headers, timeout=60, allow_redirects=True)
         return {
             "status": res.status_code,
             "final_url": res.url[:300],
             "content_length": res.headers.get("Content-Length"),
             "content_type": res.headers.get("Content-Type"),
             "body": res.text[:500],
+            "has_yt_attestation": ("ytAtN(" in res.text or "ytAtR" in res.text),
         }
     except Exception as e:
         return {"status": 0, "error": str(e)[:300]}
 
 
 @app.get("/api/tasks")
-def list_tasks_endpoint():
-    """List all persisted tasks for the Library tab."""
-    return {"tasks": list(tasks_state.values())}
+def list_tasks_endpoint(request: Request):
+    """List persisted local tasks plus private jobs handled by the home worker."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
+    remote = remote_tasks_for_user(user_id) if REMOTE_URL_WORKER else []
+    return {"tasks": remote + list(tasks_state.values())}
 
 
 @app.post("/api/tasks/cancel/{task_id}")
-def cancel_task_endpoint(task_id: str):
+def cancel_task_endpoint(task_id: str, request: Request):
     """Cancel a running task."""
     state = tasks_state.get(task_id)
+    if not state and REMOTE_URL_WORKER:
+        user = getattr(request.state, "user", {}) or {}
+        create_event(user.get("id", ""), "url_job_cancel", {
+            "task_id": task_id,
+            "user_id": user.get("id", ""),
+        })
+        create_event(user.get("id", ""), "url_job_status", {
+            "task_id": task_id,
+            "user_id": user.get("id", ""),
+            "status": "cancelled",
+            "message": "Cancelled by user.",
+            "clips": [],
+        })
+        return {"success": True}
     if not state:
         raise HTTPException(status_code=404, detail="Task not found")
     state["status"] = "cancelled"
@@ -1275,8 +1343,10 @@ def cancel_task_endpoint(task_id: str):
 
 
 @app.post("/api/tasks/resume/{task_id}")
-def resume_task_endpoint(task_id: str, background_tasks: BackgroundTasks):
+def resume_task_endpoint(task_id: str, background_tasks: BackgroundTasks, request: Request):
     """Resume an INTERRUPTED job by re-running it with the same settings."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
     state = tasks_state.get(task_id)
     if not state:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -1314,7 +1384,7 @@ def resume_task_endpoint(task_id: str, background_tasks: BackgroundTasks):
     }
     _active_workers[new_id] = os.getpid()
     _save_tasks()
-    background_tasks.add_task(run_processing_pipeline, new_id, req)
+    background_tasks.add_task(run_processing_pipeline, new_id, req, user_id)
     return {"success": True, "task_id": new_id, "resumed_from": task_id}
 
 

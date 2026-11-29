@@ -259,6 +259,21 @@ body {
 
 .card:hover { border-color: var(--border-strong); }
 
+/* ══════ SERVICE NOTICE ═════ */
+.notice-banner {
+  max-width: 760px;
+  margin: 0 auto var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  background: rgba(251, 191, 36, 0.10);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.notice-banner strong { color: var(--warning); }
+
 /* ══════ HEADLINE BLOCK ═════ */
 .headline-block {
   margin-bottom: var(--space-8);

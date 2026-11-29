@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -26,6 +27,8 @@ FREE_JOBS = 2
 PRICE_NAIRA = 5000
 AMOUNT_KOBO = PRICE_NAIRA * 100
 MONTH = timedelta(days=30)
+CLIPS_BUCKET = os.getenv("CLIPS_BUCKET", "clips").strip() or "clips"
+SIGNED_URL_TTL = 7 * 24 * 3600
 
 AUTH_EXEMPT_PATHS = {
     "/api/health",
@@ -101,12 +104,134 @@ def track_event(user_id: str, event_type: str, metadata: dict = None):
     }, prefer="return=minimal")
 
 
+def create_event(user_id: str, event_type: str, metadata: dict = None):
+    """Insert an event and return the created row, for private job queues."""
+    status, rows = sb_post("/rest/v1/events", {
+        "user_id": user_id,
+        "event_type": event_type,
+        "metadata": metadata or {},
+    })
+    if status in (200, 201) and isinstance(rows, list) and rows:
+        return rows[0]
+    return None
+
+
 def job_count(user_id: str) -> int:
+    # Only successfully rendered clips count. Failed YouTube jobs are never
+    # charged to the user's free trial or paid quota.
     status, rows = sb_get(
         "/rest/v1/events?select=id&user_id=eq." + user_id +
-        "&event_type=eq.job_started&limit=1000"
+        "&event_type=eq.job_completed&limit=1000"
     )
     return len(rows) if status == 200 else 0
+
+
+def _remote_task_rows(task_id: str = "", user_id: str = ""):
+    path = "/rest/v1/events?select=id,event_type,metadata,created_at&order=created_at.asc&limit=1000"
+    if user_id:
+        path += "&user_id=eq." + quote(str(user_id))
+    if task_id:
+        path += "&metadata->>task_id=eq." + quote(str(task_id))
+    path += "&or=(event_type.eq.url_job_queued,event_type.eq.url_job_status,event_type.eq.url_job_cancel)"
+    status, rows = sb_get(path)
+    return rows if status == 200 else []
+
+
+def format_remote_state(metadata: dict) -> dict:
+    """Turn a worker status event into the shape the app's poller expects."""
+    meta = dict(metadata or {})
+    clips = []
+    for clip in meta.get("clips") or []:
+        item = dict(clip)
+        storage_path = item.pop("storage_path", "")
+        if storage_path:
+            signed = sign_storage_path(storage_path)
+            if signed:
+                item["download_url"] = signed
+        clips.append(item)
+    meta["clips"] = clips
+    meta.setdefault("progress", 0)
+    meta.setdefault("message", "")
+    meta.setdefault("stage", "processing")
+    meta.setdefault("error", "")
+    meta["heartbeat"] = time.time()
+    meta["remote"] = True
+    return meta
+
+
+def latest_remote_status(task_id: str, user_id: str = ""):
+    rows = [
+        row for row in _remote_task_rows(task_id, user_id)
+        if row.get("event_type") == "url_job_status"
+    ]
+    if not rows:
+        return None
+    return format_remote_state(rows[-1].get("metadata") or {})
+
+
+def remote_tasks_for_user(user_id: str):
+    by_task = {}
+    for row in _remote_task_rows(user_id=user_id):
+        meta = row.get("metadata") or {}
+        task_id = meta.get("task_id")
+        if not task_id:
+            continue
+        state = by_task.setdefault(task_id, {
+            "task_id": task_id,
+            "status": "queued",
+            "progress": 0,
+            "message": "Queued for processing",
+            "clips": [],
+            "error": None,
+            "created_at": row.get("created_at"),
+            "remote": True,
+        })
+        if row.get("event_type") == "url_job_status":
+            state.update(format_remote_state(meta))
+        elif row.get("event_type") == "url_job_cancel":
+            state.update({"status": "cancelled", "message": "Cancelled by user."})
+    return list(by_task.values())
+
+
+def find_active_remote_job(user_id: str, url: str):
+    """Return the task id of an active queued URL job for the same link."""
+    status, rows = sb_get(
+        "/rest/v1/events?select=id,metadata&user_id=eq." + quote(str(user_id)) +
+        "&event_type=eq.url_job_queued&order=created_at.desc&limit=50"
+    )
+    if status != 200:
+        return ""
+    for row in rows:
+        meta = row.get("metadata") or {}
+        payload = meta.get("payload") or {}
+        if payload.get("url") != url:
+            continue
+        task_id = meta.get("task_id", "")
+        latest = latest_remote_status(task_id, user_id)
+        if not latest or latest.get("status") not in ("completed", "failed", "cancelled", "interrupted"):
+            return task_id
+    return ""
+
+
+def sign_storage_path(path: str, expires_in: int = SIGNED_URL_TTL) -> str:
+    """Create a time-limited public URL for a private clip in Supabase Storage."""
+    if not path:
+        return ""
+    clean = str(path).lstrip("/")
+    status, data = sb_post(
+        f"/storage/v1/object/sign/{CLIPS_BUCKET}/{clean}",
+        {"expiresIn": expires_in},
+    )
+    if status != 200 or not data:
+        return ""
+    signed = data.get("signedURL") if isinstance(data, dict) else ""
+    if not signed and isinstance(data, list) and data:
+        signed = data[0].get("signedURL", "")
+    if not signed:
+        return ""
+    if signed.startswith("/"):
+        return SUPABASE_URL + "/storage/v1" + signed
+    return signed
 
 
 def paid_until(user_id: str):
