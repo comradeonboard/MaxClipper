@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""Private URL-job worker for Max Clipper.
+
+Render queues YouTube jobs in Supabase. This worker runs on the owner's
+computer, where the existing yt-dlp/cookie setup already works, renders the
+clips, uploads them to private Supabase Storage, and writes status events
+back so the hosted app can show progress and signed download links.
+
+No secrets are stored in this file. They are read from the private secrets
+file or the process environment.
+"""
+from __future__ import annotations
+
+import os
+import socket
+import sys
+import threading
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SECRETS_FILE = Path(os.getenv("MAXCLIPPER_SECRETS", "/home/comrade/.maxclipper/secrets.env"))
+
+
+def load_secrets() -> None:
+    if not SECRETS_FILE.exists():
+        return
+    for line in SECRETS_FILE.read_text().splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+load_secrets()
+os.environ.setdefault("YOUTUBE_COOKIES_FILE", "/home/comrade/.maxclipper/youtube-cookies.txt")
+sys.path.insert(0, str(REPO_ROOT))
+
+import requests  # noqa: E402
+
+from app.main import ProcessRequest, run_processing_pipeline, tasks_state  # noqa: E402
+from app.config import YOUTUBE_COOKIES_PATH  # noqa: E402
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
+BUCKET = os.getenv("CLIPS_BUCKET", "clips").strip() or "clips"
+POLL_SECONDS = max(2, int(os.getenv("WORKER_POLL_SECONDS", "5")))
+CLIP_TTL_DAYS = max(1, int(os.getenv("WORKER_CLIP_TTL_DAYS", "7")))
+CLAIM_TTL_SECONDS = 10 * 60
+TERMINAL = ("completed", "failed", "cancelled", "interrupted")
+
+_last_posted: dict[str, tuple] = {}
+_cleanup_at = 0.0
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def parse_time(value: str):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def headers() -> dict:
+    return {
+        "apikey": SERVICE_KEY,
+        "Authorization": "Bearer " + SERVICE_KEY,
+        "Content-Type": "application/json",
+    }
+
+
+def sb_get(path: str):
+    r = requests.get(SUPABASE_URL + path, headers=headers(), timeout=30)
+    return r.status_code, r.json() if r.content else []
+
+
+def sb_post(path: str, payload: dict):
+    r = requests.post(
+        SUPABASE_URL + path,
+        headers={**headers(), "Prefer": "return=representation"},
+        json=payload,
+        timeout=60,
+    )
+    return r.status_code, r.json() if r.content else None
+
+
+def sb_patch(path: str, payload: dict):
+    r = requests.patch(
+        SUPABASE_URL + path,
+        headers={**headers(), "Prefer": "return=representation"},
+        json=payload,
+        timeout=30,
+    )
+    return r.status_code, r.json() if r.content else None
+
+
+def sb_delete(path: str):
+    r = requests.delete(SUPABASE_URL + path, headers=headers(), timeout=30)
+    return r.status_code
+
+
+def ensure_bucket() -> None:
+    status, buckets = sb_get("/storage/v1/bucket")
+    names = {b.get("name") for b in buckets} if status == 200 and isinstance(buckets, list) else set()
+    if BUCKET in names:
+        print(f"[worker] storage bucket ready: {BUCKET}", flush=True)
+        return
+    status, result = sb_post("/storage/v1/bucket", {"name": BUCKET, "public": False})
+    print(f"[worker] storage bucket create: {status}", flush=True)
+
+
+def queued_jobs():
+    status, rows = sb_get(
+        "/rest/v1/events?select=id,event_type,metadata,created_at"
+        "&event_type=eq.url_job_queued&order=created_at.asc&limit=50"
+    )
+    if status != 200 or not isinstance(rows, list):
+        return []
+
+    jobs = []
+    for row in rows:
+        meta = row.get("metadata") or {}
+        task_id = meta.get("task_id")
+        user_id = meta.get("user_id")
+        if not task_id or not user_id:
+            continue
+
+        status_code, states = sb_get(
+            "/rest/v1/events?select=id,metadata&event_type=eq.url_job_status"
+            "&metadata->>task_id=eq." + quote(str(task_id)) +
+            "&order=created_at.desc&limit=20"
+        )
+        seen = [
+            (entry.get("metadata") or {}).get("status")
+            for entry in states
+        ] if status_code == 200 and isinstance(states, list) else []
+        if any(s in TERMINAL for s in seen):
+            continue
+
+        claimed_at = parse_time(meta.get("claimed_at"))
+        if claimed_at and not meta.get("requeue"):
+            age = (datetime.now(timezone.utc) - claimed_at).total_seconds()
+            if age < CLAIM_TTL_SECONDS:
+                continue
+
+        jobs.append((row, meta))
+    return jobs
+
+
+def claim_job(row: dict, meta: dict) -> bool:
+    updated = dict(meta)
+    updated.pop("requeue", None)
+    updated["claimed_at"] = now_iso()
+    updated["claimed_by"] = socket.gethostname()
+    status, _ = sb_patch(
+        "/rest/v1/events?id=eq." + str(row.get("id")),
+        {"metadata": updated},
+    )
+    return status in (200, 201, 204)
+
+
+def cancel_requested(task_id: str) -> bool:
+    status, rows = sb_get(
+        "/rest/v1/events?select=id&event_type=eq.url_job_cancel"
+        "&metadata->>task_id=eq." + quote(str(task_id)) + "&limit=1"
+    )
+    return status == 200 and bool(rows)
+
+
+def status_signature(state: dict) -> tuple:
+    return (
+        state.get("status", "queued"),
+        int(state.get("progress") or 0),
+        str(state.get("message") or "")[:160],
+        str(state.get("stage") or "")[:40],
+        str(state.get("error") or "")[:160],
+        str(state.get("error_code") or "")[:40],
+        len(state.get("clips") or []),
+    )
+
+
+def post_status(user_id: str, task_id: str, state: dict, force: bool = False) -> None:
+    signature = status_signature(state)
+    if not force and _last_posted.get(task_id) == signature:
+        return
+    payload = {
+        "task_id": task_id,
+        "user_id": user_id,
+        "status": state.get("status", "queued"),
+        "progress": int(state.get("progress") or 0),
+        "message": str(state.get("message") or "")[:300],
+        "stage": str(state.get("stage") or "processing")[:60],
+        "error": str(state.get("error") or "")[:300],
+        "error_code": str(state.get("error_code") or "")[:60],
+        "error_cause": str(state.get("error_cause") or "")[:500],
+        "clips": state.get("clips") or [],
+        "updated_at": now_iso(),
+    }
+    status, _ = sb_post("/rest/v1/events", {
+        "user_id": user_id,
+        "event_type": "url_job_status",
+        "metadata": payload,
+    })
+    if status in (200, 201):
+        _last_posted[task_id] = signature
+
+
+def upload_clips(user_id: str, task_id: str, clips: list) -> list:
+    uploaded = []
+    for index, clip in enumerate(clips, 1):
+        filepath = str(clip.get("filepath") or "")
+        if not filepath or not Path(filepath).exists():
+            continue
+        source = Path(filepath)
+        filename = f"clip-{index:02d}{source.suffix or '.mp4'}"
+        storage_path = f"url-jobs/{user_id}/{task_id}/{filename}"
+        safe_path = quote(storage_path, safe="/")
+        content_type = "video/mp4" if source.suffix.lower() in (".mp4", ".mov", ".m4v") else "video/webm"
+        try:
+            with source.open("rb") as handle:
+                r = requests.post(
+                    f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{safe_path}",
+                    headers={
+                        "apikey": SERVICE_KEY,
+                        "Authorization": "Bearer " + SERVICE_KEY,
+                        "Content-Type": content_type,
+                        "x-upsert": "true",
+                        "cache-control": "3600",
+                    },
+                    data=handle,
+                    timeout=(10, 300),
+                )
+            if r.status_code >= 400:
+                print(f"[worker] clip upload failed {task_id}: {r.status_code} {r.text[:200]}", flush=True)
+                continue
+        except Exception as exc:
+            print(f"[worker] clip upload error {task_id}: {exc}", flush=True)
+            continue
+
+        item = dict(clip)
+        for key in ("filepath", "source_video", "clip_words"):
+            item.pop(key, None)
+        item["storage_path"] = storage_path
+        item["filename"] = filename
+        uploaded.append(item)
+    return uploaded
+
+
+def record_completed(user_id: str, task_id: str, clip_count: int) -> None:
+    sb_post("/rest/v1/events", {
+        "user_id": user_id,
+        "event_type": "job_completed",
+        "metadata": {"task_id": task_id, "source": "url", "clips": clip_count},
+    })
+
+
+def process_job(row: dict, meta: dict) -> None:
+    task_id = str(meta.get("task_id") or "")
+    user_id = str(meta.get("user_id") or "")
+    payload = meta.get("payload") or {}
+    print(f"[worker] claimed {task_id} for user {user_id}", flush=True)
+    if not claim_job(row, meta):
+        print(f"[worker] could not claim {task_id}; skipping", flush=True)
+        return
+
+    try:
+        req = ProcessRequest(**payload)
+    except Exception as exc:
+        post_status(user_id, task_id, {
+            "status": "failed",
+            "error": "Queued job settings were invalid.",
+            "error_cause": str(exc)[:300],
+            "clips": [],
+        }, force=True)
+        return
+
+    base_state = {
+        "task_id": task_id,
+        "status": "queued",
+        "progress": 0,
+        "message": "Queued for processing",
+        "stage": "processing",
+        "clips": [],
+        "error": None,
+        "heartbeat": time.time(),
+    }
+    tasks_state[task_id] = base_state
+
+    # Do not pass user_id: quota is charged only after clips are uploaded.
+    thread = threading.Thread(
+        target=run_processing_pipeline,
+        args=(task_id, req, ""),
+        daemon=True,
+        name=f"url-job-{task_id}",
+    )
+    thread.start()
+
+    while thread.is_alive():
+        if cancel_requested(task_id):
+            tasks_state[task_id]["status"] = "cancelled"
+            tasks_state[task_id]["message"] = "Cancelled by user."
+        post_status(user_id, task_id, tasks_state.get(task_id, base_state))
+        time.sleep(2)
+
+    thread.join()
+    state = dict(tasks_state.get(task_id, base_state))
+    cancelled = cancel_requested(task_id) or state.get("status") == "cancelled"
+
+    if cancelled:
+        state.update({
+            "status": "cancelled",
+            "message": "Cancelled by user.",
+            "clips": [],
+        })
+    elif state.get("status") == "completed":
+        state["clips"] = upload_clips(user_id, task_id, state.get("clips") or [])
+        if state["clips"]:
+            record_completed(user_id, task_id, len(state["clips"]))
+        else:
+            state.update({
+                "status": "failed",
+                "message": "Clips were rendered but could not be uploaded.",
+                "error": "Clip upload failed.",
+                "error_code": "UPLOAD_FAILED",
+                "clips": [],
+            })
+
+    post_status(user_id, task_id, state, force=True)
+    print(f"[worker] finished {task_id}: {state.get('status')}", flush=True)
+
+
+def cleanup_old_clips() -> None:
+    status, files = sb_post(f"/storage/v1/object/list/{BUCKET}", {
+        "prefix": "url-jobs/",
+        "limit": 1000,
+        "offset": 0,
+    })
+    if status != 200 or not isinstance(files, list):
+        return
+    cutoff = datetime.now(timezone.utc) - timedelta(days=CLIP_TTL_DAYS)
+    removed = 0
+    for item in files:
+        name = item.get("name")
+        if not name:
+            continue
+        stamp = parse_time(item.get("created_at") or item.get("updated_at"))
+        if stamp and stamp < cutoff:
+            if sb_delete(f"/storage/v1/object/{BUCKET}/{quote(name, safe='/')}") in (200, 204):
+                removed += 1
+    if removed:
+        print(f"[worker] cleaned {removed} old clips", flush=True)
+
+
+def main() -> None:
+    if not SUPABASE_URL or not SERVICE_KEY:
+        raise SystemExit("Supabase credentials are missing.")
+    ensure_bucket()
+    print(f"[worker] YouTube cookies: {'ready' if YOUTUBE_COOKIES_PATH else 'missing'}", flush=True)
+    print(f"[worker] polling every {POLL_SECONDS}s", flush=True)
+    while True:
+        try:
+            global _cleanup_at
+            if time.time() - _cleanup_at > 3600:
+                cleanup_old_clips()
+                _cleanup_at = time.time()
+            for row, meta in queued_jobs():
+                process_job(row, meta)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    main()

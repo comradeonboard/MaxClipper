@@ -26,8 +26,11 @@ from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
-    track_event, AUTH_EXEMPT_PATHS, is_admin_email,
+    track_event, create_event, latest_remote_status, remote_tasks_for_user,
+    find_active_remote_job, AUTH_EXEMPT_PATHS, is_admin_email,
 )
+
+REMOTE_URL_WORKER = os.getenv("REMOTE_URL_WORKER", "") == "1"
 
 app = FastAPI(
     title="Max Clipper",
@@ -1020,7 +1023,27 @@ def process_video_endpoint(req: ProcessRequest, background_tasks: BackgroundTask
                         "already_processing": True,
                         "message": "Already processing this video",
                     }
+    if req.url and REMOTE_URL_WORKER:
+        existing_remote = find_active_remote_job(user_id, req.url)
+        if existing_remote:
+            return {
+                "success": True,
+                "task_id": existing_remote,
+                "already_processing": True,
+                "message": "Already processing this video",
+            }
     task_id = str(uuid.uuid4())[:8]
+    if req.url and REMOTE_URL_WORKER:
+        payload = req.model_dump() if hasattr(req, "model_dump") else req.dict()
+        queued = create_event(user_id, "url_job_queued", {
+            "task_id": task_id,
+            "user_id": user_id,
+            "status": "queued",
+            "payload": payload,
+        })
+        if not queued:
+            raise HTTPException(status_code=503, detail="Could not queue this job. Please try again.")
+        return {"success": True, "task_id": task_id, "remote": True}
     tasks_state[task_id] = {
         "task_id": task_id,
         "status": "queued",
@@ -1095,8 +1118,13 @@ async def upload_file_endpoint(background_tasks: BackgroundTasks, request: Reque
 
 
 @app.get("/api/status/{task_id}")
-def get_task_status(task_id: str):
+def get_task_status(task_id: str, request: Request):
     """Poll pipeline processing status and generated clips."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
+    remote = latest_remote_status(task_id, user_id)
+    if remote and REMOTE_URL_WORKER:
+        return remote
     state = tasks_state.get(task_id)
     if not state:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -1280,15 +1308,32 @@ async def debug_head(request: Request, url: str = "", respond_with: str = ""):
 
 
 @app.get("/api/tasks")
-def list_tasks_endpoint():
-    """List all persisted tasks for the Library tab."""
-    return {"tasks": list(tasks_state.values())}
+def list_tasks_endpoint(request: Request):
+    """List persisted local tasks plus private jobs handled by the home worker."""
+    user = getattr(request.state, "user", {}) or {}
+    user_id = user.get("id", "")
+    remote = remote_tasks_for_user(user_id) if REMOTE_URL_WORKER else []
+    return {"tasks": remote + list(tasks_state.values())}
 
 
 @app.post("/api/tasks/cancel/{task_id}")
-def cancel_task_endpoint(task_id: str):
+def cancel_task_endpoint(task_id: str, request: Request):
     """Cancel a running task."""
     state = tasks_state.get(task_id)
+    if not state and REMOTE_URL_WORKER:
+        user = getattr(request.state, "user", {}) or {}
+        create_event(user.get("id", ""), "url_job_cancel", {
+            "task_id": task_id,
+            "user_id": user.get("id", ""),
+        })
+        create_event(user.get("id", ""), "url_job_status", {
+            "task_id": task_id,
+            "user_id": user.get("id", ""),
+            "status": "cancelled",
+            "message": "Cancelled by user.",
+            "clips": [],
+        })
+        return {"success": True}
     if not state:
         raise HTTPException(status_code=404, detail="Task not found")
     state["status"] = "cancelled"
