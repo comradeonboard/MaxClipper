@@ -176,9 +176,37 @@
       : "Live numbers from your app.";
   }
 
+  async function renderWorkerStatus() {
+    const el = $("worker-status");
+    if (isDemo || !accessToken) {
+      el.classList.add("hidden");
+      return;
+    }
+    try {
+      const res = await fetch("/api/worker/status", {
+        headers: { Authorization: "Bearer " + accessToken },
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const info = await res.json();
+      const queued = Number(info.queued_jobs) || 0;
+      el.classList.remove("hidden");
+      el.classList.toggle("online", Boolean(info.online));
+      el.classList.toggle("offline", !info.online);
+      el.textContent = info.online
+        ? "Worker online · " + queued + " queued · last seen " +
+          (info.age_seconds == null ? "just now" : info.age_seconds + "s ago")
+        : "Worker offline · " + queued + " queued";
+    } catch (err) {
+      el.classList.remove("hidden", "online");
+      el.classList.add("offline");
+      el.textContent = "Worker status unavailable · " + err.message;
+    }
+  }
+
   async function load() {
     try {
       render(isDemo ? demoData() : await liveData());
+      await renderWorkerStatus();
     } catch (err) {
       loginMsg.textContent = "Could not load data: " + err.message;
       loginMsg.className = "form-msg warn";

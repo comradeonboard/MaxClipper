@@ -268,6 +268,29 @@ def record_completed(user_id: str, task_id: str, clip_count: int) -> None:
     })
 
 
+def post_heartbeat() -> None:
+    status, _ = sb_post("/rest/v1/events", {
+        "event_type": "worker_heartbeat",
+        "metadata": {
+            "hostname": socket.gethostname(),
+            "cookies_ready": bool(YOUTUBE_COOKIES_PATH),
+            "bucket": BUCKET,
+            "version": "1",
+        },
+    })
+    if status in (200, 201):
+        print("[worker] heartbeat sent", flush=True)
+
+
+def heartbeat_loop() -> None:
+    while True:
+        try:
+            post_heartbeat()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60)
+
+
 def process_job(row: dict, meta: dict) -> None:
     task_id = str(meta.get("task_id") or "")
     user_id = str(meta.get("user_id") or "")
@@ -376,6 +399,7 @@ def main() -> None:
     if not SUPABASE_URL or not SERVICE_KEY:
         raise SystemExit("Supabase credentials are missing.")
     ensure_bucket()
+    threading.Thread(target=heartbeat_loop, daemon=True, name="worker-heartbeat").start()
     print(f"[worker] YouTube cookies: {'ready' if YOUTUBE_COOKIES_PATH else 'missing'}", flush=True)
     print(f"[worker] polling every {POLL_SECONDS}s", flush=True)
     while True:
