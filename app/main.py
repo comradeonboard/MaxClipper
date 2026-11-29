@@ -1175,7 +1175,7 @@ async def _janitor_loop():
 
 
 @app.get("/api/validate")
-async def validate_endpoint(request: Request, url: str = "", client: str = ""):
+async def validate_endpoint(request: Request, url: str = "", client: str = "", visitor: str = "", pot: str = ""):
     """Validate a YouTube URL. Admins can request verbose diagnostics."""
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
@@ -1199,6 +1199,10 @@ async def validate_endpoint(request: Request, url: str = "", client: str = ""):
         cmd += youtube_pot_args()
         if client and client in ("android", "android_vr", "web", "web_embedded", "web_safari", "mweb", "tv", "tv_embedded", "ios"):
             cmd += ["--extractor-args", f"youtube:player_client={client}"]
+        if admin and visitor:
+            cmd += ["--extractor-args", f"youtube:visitor_data={visitor}"]
+        if admin and pot:
+            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs+{pot}"]
         cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
         if res["returncode"] == 0:
