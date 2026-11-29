@@ -551,7 +551,7 @@ async def _download_sections(
     target_height: int = 720,
     progress_callback=None,
 ) -> Dict[str, Any]:
-    """Download the full video at low resolution for local cutting.
+    """Download only the selected time window at low resolution for local cutting.
 
     Robust ladder (each step is tried only if the previous failed):
       1. auto client selection (no extractor-args) — yt-dlp picks what works
@@ -612,6 +612,19 @@ async def _download_sections(
             cmd += youtube_pot_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
+
+            # Download only the requested clip window. Downloading a full
+            # long video/livestream wasted data and delayed every queued job.
+            first = sections[0] if sections else {}
+            sec_start = max(0.0, float(first.get("start") or 0.0))
+            sec_end = float(first.get("end") or (sec_start + 30.0))
+            if sec_end <= sec_start:
+                sec_end = sec_start + 30.0
+            cmd += [
+                "--download-sections",
+                f"*{sec_start:.3f}-{sec_end:.3f}",
+                "--force-keyframes-at-cuts",
+            ]
 
             cmd.append(url)
 
@@ -925,42 +938,73 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
         if cancel_checkpoint(task_id):
             return
 
-        # ── Step 5: Download the video ONCE (low quality), cut locally ──
-        selected = clips_candidates[: req.max_clips]
+        # ── Step 5: Prepare render sources ──
+        # URL jobs download ONLY the selected windows. A full/live video can be
+        # hours long; downloading it wasted data and blocked the worker queue.
+        selected = clips_candidates[:clip_count]
         video_for_render = source_video  # local file, if provided
+        target_h = 480 if req.measured_speed_mbps < 0.5 else 720
+        section_files: list[str] = []
 
         if req.url:
-            set_status("Downloading video (low quality, cut locally)...", 70, "downloading")
-            target_h = 480 if req.measured_speed_mbps < 0.5 else 720
-            section_path = str(DOWNLOADS_DIR / f"video_{task_id}.mp4")
-            dl_res = _run_async(_download_sections(
-                req.url,
-                selected,
-                section_path,
-                target_height=target_h,
-            ))
-            if dl_res.get("success"):
-                video_for_render = dl_res["filepath"]
-                set_status(f"Video downloaded ({dl_res.get('file_size_mb', 0)} MB)", 80, "downloading")
-            else:
-                fail_with("Download failed.", dl_res.get("error", "unknown error"))
-                return
+            set_status(f"Preparing {len(selected)} short video sections...", 70, "downloading")
         elif not (video_for_render and Path(video_for_render).exists()):
             tasks_state[task_id]["status"] = "failed"
             tasks_state[task_id]["error"] = "No video file available to render clips."
             pipeline_logger.error(f"[{task_id}] NO_VIDEO_FILE")
             return
 
-        record_stage("download_sections", f"video={video_for_render}")
+        record_stage("prepare_sources", f"count={len(selected)}")
 
         if cancel_checkpoint(task_id):
             return
 
-        # ── Step 6: Render clips (cut each from the downloaded video) ──
+        # ── Step 6: Render clips from their own short source section ──
         set_status(f"Rendering {len(selected)} vertical shorts...", 85, "rendering")
         rendered_clips = []
 
         for idx, cand in enumerate(selected):
+            if cancel_checkpoint(task_id):
+                return
+            set_status(
+                f"Downloading clip {idx + 1}/{len(selected)}: '{cand.get('headline', 'Clip')}'...",
+                int(70 + (idx / len(selected)) * 10),
+                "downloading",
+            )
+
+            clip_source = video_for_render
+            local_start = float(cand["start"])
+            local_end = float(cand["end"])
+            local_words = words
+
+            if req.url:
+                section_path = str(DOWNLOADS_DIR / f"video_{task_id}_{idx}.mp4")
+                dl_res = _run_async(_download_sections(
+                    req.url,
+                    [{"start": cand["start"], "end": cand["end"]}],
+                    section_path,
+                    target_height=target_h,
+                ))
+                if not dl_res.get("success"):
+                    pipeline_logger.error(
+                        f"[{task_id}] Section download failed for clip {idx}: {dl_res.get('error')}"
+                    )
+                    continue
+                section_files.append(section_path)
+                clip_source = dl_res["filepath"]
+                local_start = 0.0
+                local_end = max(1.0, min(local_end - local_start, length_max or 60.0))
+                local_words = []
+                for word in words:
+                    ws = float(word.get("start", 0.0)) - float(cand["start"])
+                    we = float(word.get("end", 0.0)) - float(cand["start"])
+                    if we > 0 and ws < local_end:
+                        local_words.append({
+                            **word,
+                            "start": round(max(0.0, ws), 3),
+                            "end": round(min(local_end, we), 3),
+                        })
+
             if cancel_checkpoint(task_id):
                 return
             set_status(
@@ -969,10 +1013,10 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
                 "rendering",
             )
             render_res = render_clip(
-                source_video=video_for_render,
-                start_time=cand["start"],
-                end_time=cand["end"],
-                words=words,
+                source_video=clip_source,
+                start_time=local_start,
+                end_time=local_end,
+                words=local_words,
                 headline=cand.get("headline", ""),
                 layout=req.layout,
                 subtitle_style=req.caption_style or req.subtitle_style,
@@ -982,14 +1026,20 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
             if render_res.get("success"):
                 render_res["score"] = cand.get("score", 90)
                 render_res["reason"] = cand.get("reason", "Strong viral hook.")
-                render_res["source_video"] = video_for_render
+                render_res["source_video"] = clip_source
                 render_res["clip_words"] = [
-                    w for w in words
-                    if w["end"] >= cand["start"] and w["start"] <= cand["end"]
+                    w for w in local_words
+                    if w["end"] >= local_start and w["start"] <= local_end
                 ]
                 rendered_clips.append(render_res)
             else:
                 pipeline_logger.error(f"[{task_id}] Render failed for clip {idx}: {render_res.get('error')}")
+
+        for section_file in section_files:
+            try:
+                Path(section_file).unlink(missing_ok=True)
+            except Exception:
+                pass
 
         # Force release the render lock after all clips are done
         # This ensures the next upload can start rendering immediately

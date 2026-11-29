@@ -18,11 +18,13 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = Path(__file__).resolve()
+REPO_ROOT = SCRIPT_PATH.parents[1]
 SECRETS_FILE = Path(os.getenv("MAXCLIPPER_SECRETS", "/home/comrade/.maxclipper/secrets.env"))
 
 
@@ -62,7 +64,11 @@ SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
 BUCKET = os.getenv("CLIPS_BUCKET", "clips").strip() or "clips"
 POLL_SECONDS = max(2, int(os.getenv("WORKER_POLL_SECONDS", "5")))
 CLIP_TTL_DAYS = max(1, int(os.getenv("WORKER_CLIP_TTL_DAYS", "7")))
-CLAIM_TTL_SECONDS = 10 * 60
+CLAIM_TTL_SECONDS = 90
+STATUS_FRESH_SECONDS = 180
+MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+WORKER_INDEX = os.getenv("MAXCLIPPER_WORKER_INDEX", "0")
+WORKER_LOG = Path(os.getenv("MAXCLIPPER_WORKER_LOG", "/home/comrade/.maxclipper/worker.log"))
 TERMINAL = ("completed", "failed", "cancelled", "interrupted")
 
 _last_posted: dict[str, tuple] = {}
@@ -135,12 +141,13 @@ def ensure_bucket() -> None:
 def queued_jobs():
     status, rows = sb_get(
         "/rest/v1/events?select=id,event_type,metadata,created_at"
-        "&event_type=eq.url_job_queued&order=created_at.asc&limit=50"
+        "&event_type=eq.url_job_queued&order=created_at.desc&limit=50"
     )
     if status != 200 or not isinstance(rows, list):
         return []
 
     jobs = []
+    now = datetime.now(timezone.utc)
     for row in rows:
         meta = row.get("metadata") or {}
         task_id = meta.get("task_id")
@@ -149,37 +156,56 @@ def queued_jobs():
             continue
 
         status_code, states = sb_get(
-            "/rest/v1/events?select=id,metadata&event_type=eq.url_job_status"
+            "/rest/v1/events?select=id,metadata,created_at&event_type=eq.url_job_status"
             "&metadata->>task_id=eq." + quote(str(task_id)) +
             "&order=created_at.desc&limit=20"
         )
-        seen = [
-            (entry.get("metadata") or {}).get("status")
-            for entry in states
-        ] if status_code == 200 and isinstance(states, list) else []
+        states = states if status_code == 200 and isinstance(states, list) else []
+        seen = [(entry.get("metadata") or {}).get("status") for entry in states]
         if any(s in TERMINAL for s in seen):
             continue
 
+        last_status_at = parse_time(states[0].get("created_at")) if states else None
+        status_fresh = bool(
+            last_status_at
+            and (now - last_status_at).total_seconds() < STATUS_FRESH_SECONDS
+        )
+
         claimed_at = parse_time(meta.get("claimed_at"))
-        if claimed_at and not meta.get("requeue"):
-            age = (datetime.now(timezone.utc) - claimed_at).total_seconds()
-            if age < CLAIM_TTL_SECONDS:
+        if claimed_at:
+            age = (now - claimed_at).total_seconds()
+            if age < CLAIM_TTL_SECONDS or status_fresh:
                 continue
+            # Claim is stale and the job stopped posting progress. Clear it so
+            # another worker can pick it up without waiting ten minutes.
+            cleared = dict(meta)
+            cleared.pop("claimed_at", None)
+            cleared.pop("claimed_by", None)
+            sb_patch(
+                "/rest/v1/events?id=eq." + str(row.get("id")) +
+                "&metadata->>claimed_at=lt." + quote(claimed_at.isoformat(), safe=""),
+                {"metadata": cleared},
+            )
+            meta = cleared
+            row = dict(row)
+            row["metadata"] = cleared
 
         jobs.append((row, meta))
     return jobs
 
 
-def claim_job(row: dict, meta: dict) -> bool:
+def claim_job(row: dict, meta: dict, token: str) -> bool:
+    """Claim a job with a unique token that the render child must present."""
     updated = dict(meta)
     updated.pop("requeue", None)
     updated["claimed_at"] = now_iso()
-    updated["claimed_by"] = socket.gethostname()
-    status, _ = sb_patch(
+    updated["claimed_by"] = f"{socket.gethostname()}#{WORKER_INDEX}"
+    updated["claim_token"] = token
+    status, result = sb_patch(
         "/rest/v1/events?id=eq." + str(row.get("id")),
         {"metadata": updated},
     )
-    return status in (200, 201, 204)
+    return status in (200, 201) and bool(result)
 
 
 def cancel_requested(task_id: str) -> bool:
@@ -255,6 +281,29 @@ def post_status(user_id: str, task_id: str, state: dict, force: bool = False) ->
         _last_posted[task_id] = signature
 
 
+def _shrink_clip_for_upload(source: Path) -> Path | None:
+    """Re-encode an oversized clip so Supabase's free 50 MB object cap is safe."""
+    target = source.with_name(source.stem + "_upload.mp4")
+    cmd = [
+        "ffmpeg", "-y", "-nostdin",
+        "-i", str(source),
+        "-vf", "scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "30",
+        "-maxrate", "1200k", "-bufsize", "2400k",
+        "-c:a", "aac", "-b:a", "96k",
+        "-movflags", "+faststart",
+        str(target),
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=300)
+        if result.returncode == 0 and target.exists() and target.stat().st_size < MAX_UPLOAD_BYTES:
+            return target
+    except Exception as exc:
+        print(f"[worker] clip shrink error {source.name}: {exc}", flush=True)
+    target.unlink(missing_ok=True)
+    return None
+
+
 def upload_clips(user_id: str, task_id: str, clips: list) -> list:
     uploaded = []
     for index, clip in enumerate(clips, 1):
@@ -266,8 +315,17 @@ def upload_clips(user_id: str, task_id: str, clips: list) -> list:
         storage_path = f"url-jobs/{user_id}/{task_id}/{filename}"
         safe_path = quote(storage_path, safe="/")
         content_type = "video/mp4" if source.suffix.lower() in (".mp4", ".mov", ".m4v") else "video/webm"
+
+        upload_source = source
+        temp_source = None
+        if source.stat().st_size > MAX_UPLOAD_BYTES:
+            temp_source = _shrink_clip_for_upload(source)
+            if temp_source:
+                upload_source = temp_source
+
+        posted = False
         try:
-            with source.open("rb") as handle:
+            with upload_source.open("rb") as handle:
                 r = requests.post(
                     f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{safe_path}",
                     headers={
@@ -280,12 +338,34 @@ def upload_clips(user_id: str, task_id: str, clips: list) -> list:
                     data=handle,
                     timeout=(10, 300),
                 )
-            if r.status_code >= 400:
+            if r.status_code in (200, 201):
+                posted = True
+            elif r.status_code == 413 and temp_source is None:
+                temp_source = _shrink_clip_for_upload(source)
+                if temp_source:
+                    with temp_source.open("rb") as handle:
+                        r = requests.post(
+                            f"{SUPABASE_URL}/storage/v1/object/{BUCKET}/{safe_path}",
+                            headers={
+                                "apikey": SERVICE_KEY,
+                                "Authorization": "Bearer " + SERVICE_KEY,
+                                "Content-Type": content_type,
+                                "x-upsert": "true",
+                                "cache-control": "3600",
+                            },
+                            data=handle,
+                            timeout=(10, 300),
+                        )
+                    posted = r.status_code in (200, 201)
+            if not posted:
                 print(f"[worker] clip upload failed {task_id}: {r.status_code} {r.text[:200]}", flush=True)
                 continue
         except Exception as exc:
             print(f"[worker] clip upload error {task_id}: {exc}", flush=True)
             continue
+        finally:
+            if temp_source:
+                temp_source.unlink(missing_ok=True)
 
         item = dict(clip)
         for key in ("filepath", "source_video", "clip_words"):
@@ -311,7 +391,8 @@ def post_heartbeat() -> None:
             "hostname": socket.gethostname(),
             "cookies_ready": bool(YOUTUBE_COOKIES_PATH),
             "bucket": BUCKET,
-            "version": "1",
+            "worker_index": WORKER_INDEX,
+            "version": "2",
         },
     })
     if status in (200, 201):
@@ -327,14 +408,16 @@ def heartbeat_loop() -> None:
         time.sleep(60)
 
 
-def process_job(row: dict, meta: dict) -> None:
+def process_job(row: dict, meta: dict, already_claimed: bool = False) -> None:
     task_id = str(meta.get("task_id") or "")
     user_id = str(meta.get("user_id") or "")
     payload = meta.get("payload") or {}
     print(f"[worker] claimed {task_id} for user {user_id}", flush=True)
-    if not claim_job(row, meta):
-        print(f"[worker] could not claim {task_id}; skipping", flush=True)
-        return
+    if not already_claimed:
+        token = uuid.uuid4().hex
+        if not claim_job(row, meta, token):
+            print(f"[worker] could not claim {task_id}; skipping", flush=True)
+            return
 
     try:
         req = ProcessRequest(**payload)
@@ -468,13 +551,51 @@ def cleanup_old_clips() -> None:
         print(f"[worker] cleaned {removed} old clips", flush=True)
 
 
+def run_child_job(task_id: str, token: str) -> None:
+    """Render one claimed job in an isolated process."""
+    status, rows = sb_get(
+        "/rest/v1/events?select=id,metadata&event_type=eq.url_job_queued"
+        "&metadata->>task_id=eq." + quote(task_id) + "&limit=1"
+    )
+    if status != 200 or not rows:
+        print(f"[worker] child could not find queued row for {task_id}", flush=True)
+        return
+    row = rows[0]
+    meta = row.get("metadata") or {}
+    if str(meta.get("claim_token") or "") != token:
+        print(f"[worker] child token mismatch for {task_id}; another dispatcher owns it", flush=True)
+        return
+    process_job(row, meta, already_claimed=True)
+
+
+def spawn_job_child(task_id: str, token: str) -> None:
+    try:
+        log = WORKER_LOG.open("a", buffering=1)
+        subprocess.Popen(
+            [sys.executable, str(SCRIPT_PATH), "--job", task_id, "--token", token],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        print(f"[worker] started render child for {task_id}", flush=True)
+    except Exception:
+        traceback.print_exc()
+
+
 def main() -> None:
     if not SUPABASE_URL or not SERVICE_KEY:
         raise SystemExit("Supabase credentials are missing.")
+
+    # Child mode: one claimed job, isolated from every other render.
+    if len(sys.argv) >= 5 and sys.argv[1] == "--job":
+        run_child_job(sys.argv[2], sys.argv[4])
+        return
+
     ensure_bucket()
     threading.Thread(target=heartbeat_loop, daemon=True, name="worker-heartbeat").start()
     print(f"[worker] YouTube cookies: {'ready' if YOUTUBE_COOKIES_PATH else 'missing'}", flush=True)
-    print(f"[worker] polling every {POLL_SECONDS}s", flush=True)
+    print(f"[worker] dispatcher polling every {POLL_SECONDS}s", flush=True)
     while True:
         try:
             global _cleanup_at
@@ -483,7 +604,12 @@ def main() -> None:
                 cleanup_old_heartbeats()
                 _cleanup_at = time.time()
             for row, meta in queued_jobs():
-                process_job(row, meta)
+                task_id = str(meta.get("task_id") or "")
+                if not task_id:
+                    continue
+                token = uuid.uuid4().hex
+                if claim_job(row, meta, token):
+                    spawn_job_child(task_id, token)
         except Exception:
             traceback.print_exc()
         time.sleep(POLL_SECONDS)

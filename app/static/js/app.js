@@ -79,7 +79,6 @@
     dialogMessage: $('#dialog-message'),
     dialogCancel: $('#dialog-cancel'),
     dialogConfirm: $('#dialog-confirm'),
-    engineStatus: $('#engine-status'),
   };
 
   // ══════ SETTINGS PERSISTENCE ═════
