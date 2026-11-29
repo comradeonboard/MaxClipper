@@ -313,7 +313,14 @@ def process_job(row: dict, meta: dict) -> None:
         if cancel_requested(task_id):
             tasks_state[task_id]["status"] = "cancelled"
             tasks_state[task_id]["message"] = "Cancelled by user."
-        post_status(user_id, task_id, tasks_state.get(task_id, base_state))
+        snapshot = dict(tasks_state.get(task_id, base_state))
+        # Never expose "completed" before clips are uploaded and signed by Render.
+        if snapshot.get("status") == "completed":
+            snapshot["status"] = "processing"
+            snapshot["message"] = "Uploading finished clips..."
+            snapshot["progress"] = 98
+            snapshot["clips"] = []
+        post_status(user_id, task_id, snapshot)
         time.sleep(2)
 
     thread.join()
