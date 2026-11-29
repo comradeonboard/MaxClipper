@@ -393,7 +393,7 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
     """
     import json
     last_err = ""
-    for client in (None, "android", "web"):
+    for client in (None, "android", "web", "tv_embedded", "web_safari", "mweb", "ios"):
         try:
             yt = _ytdlp_bin()
             cmd = [yt, "--no-playlist", "--skip-download", "--dump-json",
@@ -407,7 +407,7 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
                 last_err = "YouTube did not respond in 60s (metadata fetch timed out)"
                 continue
             if res["returncode"] != 0:
-                err = res["stderr"].decode("utf-8", errors="replace")[:500]
+                err = res["stderr"].decode("utf-8", errors="replace")[:2000]
                 last_err = f"yt-dlp failed: {err}"
                 continue
             data = json.loads(res["stdout"].decode("utf-8", errors="replace"))
