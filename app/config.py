@@ -172,3 +172,11 @@ elif _youtube_cookie_body:
 def youtube_cookie_args():
     """yt-dlp CLI arguments for the configured YouTube cookie file."""
     return ["--cookies", str(YOUTUBE_COOKIES_PATH)] if YOUTUBE_COOKIES_PATH else []
+
+
+def youtube_pot_args():
+    """yt-dlp CLI arguments for the hosted PO token provider."""
+    base_url = os.getenv("YOUTUBE_POT_BASE_URL", "").strip().rstrip("/")
+    if not base_url:
+        return []
+    return ["--extractor-args", f"youtubepot-bgutilhttp:base_url={base_url}"]

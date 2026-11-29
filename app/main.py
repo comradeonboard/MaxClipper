@@ -10,14 +10,14 @@ import time
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.config import (
     BASE_DIR, OUTPUTS_DIR, CLIPS_DIR, DOWNLOADS_DIR, STATIC_DIR,
-    YOUTUBE_COOKIES_PATH, youtube_cookie_args,
+    YOUTUBE_COOKIES_PATH, youtube_cookie_args, youtube_pot_args,
 )
 from app.downloader import save_uploaded_file
 from app.transcriber import transcribe_audio
@@ -28,6 +28,10 @@ from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
     track_event, AUTH_EXEMPT_PATHS,
 )
+
+LANDING_URL = os.getenv(
+    "LANDING_URL", "https://comradeonboard.github.io/MaxClipper"
+).rstrip("/")
 
 app = FastAPI(
     title="Max Clipper",
@@ -393,12 +397,13 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
     """
     import json
     last_err = ""
-    for client in (None, "android", "web", "tv_embedded", "web_safari", "mweb", "ios"):
+    for client in (None, "android", "web", "android_vr", "tv_embedded", "web_safari", "mweb", "ios"):
         try:
             yt = _ytdlp_bin()
             cmd = [yt, "--no-playlist", "--skip-download", "--dump-json",
                    "--socket-timeout", "20", "--js-runtimes", "node"]
             cmd += youtube_cookie_args()
+            cmd += youtube_pot_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
             cmd.append(url)
@@ -450,6 +455,10 @@ async def _download_audio_from_url(url: str, work_dir: str = "", progress_callba
         "--retries", "3", "--fragment-retries", "3",
         "--socket-timeout", "15",
         "--js-runtimes", "node",
+    ]
+    cmd += youtube_cookie_args()
+    cmd += youtube_pot_args()
+    cmd += [
         "--extract-audio",
         "--audio-format", "wav",
         "--audio-quality", "192",
@@ -511,7 +520,7 @@ async def _download_sections(
     ]
 
     # Client ladder: None = let yt-dlp choose (most reliable today).
-    client_ladder = [None, "android", "web_safari", "tv", "ios"]
+    client_ladder = [None, "android", "android_vr", "web_safari", "tv", "ios"]
 
     last_err = "Unknown error"
 
@@ -539,6 +548,7 @@ async def _download_sections(
             if shutil.which("node"):
                 cmd += ["--js-runtimes", "node"]
             cmd += youtube_cookie_args()
+            cmd += youtube_pot_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
 
@@ -958,8 +968,14 @@ async def health_check():
 
 
 @app.get("/")
+def redirect_to_landing():
+    """The public entry point is always the landing page first."""
+    return RedirectResponse(LANDING_URL, status_code=302)
+
+
+@app.get("/app")
 def serve_index():
-    """Serve the bundled frontend studio."""
+    """Serve the bundled frontend studio after sign-in."""
     return FileResponse(STATIC_DIR / "index.html")
 
 
@@ -1169,6 +1185,7 @@ async def validate_endpoint(url: str = ""):
             "--socket-timeout", "20", "--js-runtimes", "node",
         ]
         cmd += youtube_cookie_args()
+        cmd += youtube_pot_args()
         cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=45.0, label="validate")
         if res["returncode"] == 0:

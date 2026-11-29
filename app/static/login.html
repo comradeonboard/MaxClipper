@@ -103,7 +103,7 @@
         msg.className='msg ok'; msg.textContent='Success! Opening the studio...';
         fetch('/api/billing/track',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+data.access_token},
           body:JSON.stringify({event:'page_view',metadata:{source:'login'}})}).catch(function(){});
-        setTimeout(function(){location.replace('/')},600);
+        setTimeout(function(){location.replace('/app')},600);
       }catch(err){msg.className='msg';msg.textContent=err.message}
     });
   })();
