@@ -10,7 +10,7 @@ import time
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -28,10 +28,6 @@ from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
     track_event, AUTH_EXEMPT_PATHS,
 )
-
-LANDING_URL = os.getenv(
-    "LANDING_URL", "https://comradeonboard.github.io/MaxClipper"
-).rstrip("/")
 
 app = FastAPI(
     title="Max Clipper",
@@ -89,6 +85,11 @@ def serve_favicon():
 
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount(
+    "/assets",
+    StaticFiles(directory=str(STATIC_DIR / "landing" / "assets")),
+    name="landing-assets",
+)
 
 # In-memory task state tracking for real-time progress
 tasks_state: Dict[str, Dict[str, Any]] = {}
@@ -968,9 +969,9 @@ async def health_check():
 
 
 @app.get("/")
-def redirect_to_landing():
-    """The public entry point is always the landing page first."""
-    return RedirectResponse(LANDING_URL, status_code=302)
+def serve_landing():
+    """The public entry point is the landing page, served by Render."""
+    return FileResponse(STATIC_DIR / "landing" / "index.html")
 
 
 @app.get("/app")

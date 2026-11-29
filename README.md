@@ -6,7 +6,7 @@ Turn long videos, podcasts, interviews and livestreams into ready-to-post vertic
 
 Open the one public link:
 
-https://comradeonboard.github.io/MaxClipper
+https://maxclippertool.onrender.com
 
 You will see the landing page first, then sign in or create an account before the app opens. Admin access uses the owner's own email and password only.
 
