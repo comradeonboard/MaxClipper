@@ -12,8 +12,8 @@ window.MAXCLIPPER_CONFIG = {
 
   // Supabase project URL and PUBLIC anon key (safe for browser code).
   // Example: https://abcdefghijkl.supabase.co
-  supabaseUrl: "",
-  supabaseAnonKey: "",
+  supabaseUrl: "https://zthwvsinygbwyzujqzod.supabase.co",
+  supabaseAnonKey: "sb_publishable_1nkfEJ7eLX7fr4sBG0rPkw__Ee53daV",
 
   // Paystack public key (starts with pk_test_ or pk_live_) and a hosted
   // payment link for the Pro plan. Both are public by design.

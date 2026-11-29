@@ -220,7 +220,8 @@
     loginMsg.textContent = "";
   });
 
-  if (!configured) {
+  // Keep the demo preview available until real data is flowing.
+  if (cfg.demo === true) {
     $("demo-btn").classList.remove("hidden");
   } else {
     $("demo-btn").classList.add("hidden");
