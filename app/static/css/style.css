@@ -1286,27 +1286,5 @@ body {
   .dialog-button { width: 100%; }
   .toast-container { left: var(--space-3); right: var(--space-3); bottom: 76px; }
   .toast { width: 100%; }
-  .disclaimer { padding: 20px 16px 32px; }
 }
 
-/* ══════ DISCLAIMER FOOTER ═════ */
-.disclaimer {
-  padding: 24px 32px 40px;
-  margin-top: 48px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-surface);
-  text-align: center;
-}
-
-.disclaimer p {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  max-width: 880px;
-  margin: 0 auto;
-}
-
-.disclaimer strong {
-  color: var(--text-primary);
-  font-weight: 600;
-}
