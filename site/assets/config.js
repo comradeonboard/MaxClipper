@@ -7,8 +7,7 @@
  */
 window.MAXCLIPPER_CONFIG = {
   // Public URL where people can use the app (Cloudflare Tunnel or Render URL).
-  // Leave empty to keep the "Open the app" button disabled for now.
-  appUrl: "",
+  appUrl: "https://counsel-deborah-editor-been.trycloudflare.com",
 
   // Supabase project URL and PUBLIC anon key (safe for browser code).
   // Example: https://abcdefghijkl.supabase.co
@@ -18,7 +17,7 @@ window.MAXCLIPPER_CONFIG = {
   // Paystack public key (starts with pk_test_ or pk_live_) and a hosted
   // payment link for the Pro plan. Both are public by design.
   paystackPublicKey: "",
-  proCheckoutUrl: "",
+  proCheckoutUrl: "https://counsel-deborah-editor-been.trycloudflare.com/login",
 
   // Demo mode shows sample numbers so you can preview the dashboard before
   // Supabase is connected. Set to false once the keys above are filled in.
