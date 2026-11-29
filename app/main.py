@@ -1222,6 +1222,27 @@ async def validate_endpoint(request: Request, url: str = "", client: str = ""):
     return {"success": True, "title": url, "duration": 0, "thumbnail": ""}
 
 
+@app.get("/api/debug/head")
+async def debug_head(request: Request, url: str = ""):
+    """Admin-only network check for hosted video fallbacks."""
+    user = getattr(request.state, "user", None)
+    if not (user and is_admin_email(user.get("email", ""))):
+        raise HTTPException(status_code=404, detail="Not found")
+    import requests
+    if not url.startswith("http://") and not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="url is required")
+    try:
+        res = requests.head(url, timeout=25, allow_redirects=True)
+        return {
+            "status": res.status_code,
+            "final_url": res.url[:300],
+            "content_length": res.headers.get("Content-Length"),
+            "content_type": res.headers.get("Content-Type"),
+        }
+    except Exception as e:
+        return {"status": 0, "error": str(e)[:300]}
+
+
 @app.get("/api/tasks")
 def list_tasks_endpoint():
     """List all persisted tasks for the Library tab."""
