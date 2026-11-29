@@ -10,7 +10,7 @@ import time
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -23,12 +23,18 @@ from app.transcriber import transcribe_audio
 from app.viral_detector import detect_viral_clips
 from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
+from app.billing import (
+    billing_router, verify_token, ensure_profile, check_access,
+    track_event, AUTH_EXEMPT_PATHS,
+)
 
 app = FastAPI(
     title="Max Clipper",
     description="Free, local-first desktop app that turns YouTube/Twitch links into ready-to-post vertical Shorts with a CapCut-style editor.",
     version="7.1.0"
 )
+
+app.include_router(billing_router)
 
 # Enable CORS
 app.add_middleware(
@@ -38,6 +44,43 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def account_and_quota_middleware(request, call_next):
+    """Require a Supabase login and enforce the 2 free job trial."""
+    path = request.url.path
+    if path.startswith("/api/") and path not in AUTH_EXEMPT_PATHS:
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        user = verify_token(token) if token else None
+        if not user:
+            return JSONResponse({"detail": "Please sign in to continue."}, status_code=401)
+        profile = ensure_profile(user)
+        request.state.user = user
+        request.state.profile = profile
+
+        if path in ("/api/process", "/api/upload"):
+            allowed, reason = check_access(user, profile)
+            if not allowed:
+                return JSONResponse(
+                    {"detail": {"code": "PAYWALL", "message": reason}},
+                    status_code=402,
+                )
+            track_event(user["id"], "job_started", {"path": path})
+    return await call_next(request)
+
+
+@app.get("/login", response_class=FileResponse)
+def serve_login():
+    """Sign in / create account page."""
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_favicon():
+    """Round favicon for the app."""
+    return FileResponse(STATIC_DIR / "favicon.ico")
 
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
