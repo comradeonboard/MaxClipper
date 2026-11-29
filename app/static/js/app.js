@@ -721,6 +721,17 @@
             <button class="clip-action-button" data-act="view">View</button>
             <button class="clip-action-button" data-act="copy">Copy title</button>
           </div>
+          <div class="publish-control${['pro', 'admin'].includes(window.mcPlan) ? '' : ' hidden'}">
+            <div class="publish-row">
+              <select class="publish-privacy" data-role="publish-privacy" aria-label="YouTube privacy">
+                <option value="private">Private</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public</option>
+              </select>
+              <button class="publish-button" data-act="publish">Publish to YouTube</button>
+            </div>
+            <div class="publish-status" data-role="publish-status"></div>
+          </div>
         </div>
       `;
 
@@ -793,6 +804,50 @@
           showToast('Title and hashtags copied.');
         } catch {
           showToast('Could not copy to clipboard.', 'error');
+        }
+      });
+
+      el.querySelector('[data-act="publish"]').addEventListener('click', async () => {
+        const btn = el.querySelector('[data-act="publish"]');
+        const privacyEl = el.querySelector('[data-role="publish-privacy"]');
+        const statusEl = el.querySelector('[data-role="publish-status"]');
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = 'Publishing...';
+        statusEl.textContent = '';
+        try {
+          const res = await fetch('/api/publish/youtube', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clip,
+              task_id: card.dataset.taskId || '',
+              privacy: privacyEl.value,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            const detail = data && data.detail;
+            throw new Error(typeof detail === 'string'
+              ? detail
+              : (detail && detail.message) || 'Could not publish this clip.');
+          }
+          statusEl.textContent = 'Published ' + privacyEl.value + ': ';
+          if (data.video_url) {
+            const link = document.createElement('a');
+            link.href = data.video_url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = 'View on YouTube';
+            statusEl.appendChild(link);
+          }
+          showToast('Published to YouTube.');
+        } catch (err) {
+          statusEl.textContent = err.message || 'Could not publish this clip.';
+          showToast(err.message || 'Could not publish this clip.', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Publish to YouTube';
         }
       });
 

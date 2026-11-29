@@ -24,6 +24,7 @@ from app.transcriber import transcribe_audio
 from app.viral_detector import detect_viral_clips
 from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
+from app.publishing import publishing_router
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
     track_event, create_event, sb_get, latest_remote_status,
@@ -40,6 +41,7 @@ app = FastAPI(
 )
 
 app.include_router(billing_router)
+app.include_router(publishing_router)
 
 # Enable CORS
 app.add_middleware(
@@ -88,6 +90,18 @@ def serve_admin():
     return FileResponse(STATIC_DIR / "landing" / "admin.html")
 
 
+@app.get("/privacy", response_class=FileResponse)
+def serve_privacy():
+    """Public privacy policy for OAuth consent and user trust."""
+    return FileResponse(STATIC_DIR / "landing" / "privacy.html")
+
+
+@app.get("/terms", response_class=FileResponse)
+def serve_terms():
+    """Public terms of service for OAuth consent and user trust."""
+    return FileResponse(STATIC_DIR / "landing" / "terms.html")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def serve_favicon():
     """Round favicon for the app."""
@@ -103,6 +117,36 @@ app.mount(
 
 # In-memory task state tracking for real-time progress
 tasks_state: Dict[str, Dict[str, Any]] = {}
+
+# Cooperative cancellation hooks. The private worker registers a hook for its
+# job so a cancel click can stop the rendering loop instead of letting FFmpeg
+# finish every remaining clip while the next job sits in the queue.
+CANCEL_HOOKS: Dict[str, Any] = {}
+
+
+def register_cancel_hook(task_id: str, hook) -> None:
+    CANCEL_HOOKS[task_id] = hook
+
+
+def clear_cancel_hook(task_id: str) -> None:
+    CANCEL_HOOKS.pop(task_id, None)
+
+
+def is_cancelled(task_id: str) -> bool:
+    hook = CANCEL_HOOKS.get(task_id)
+    return bool(hook and hook())
+
+
+def cancel_checkpoint(task_id: str) -> bool:
+    """Return True (and mark the task cancelled) when a cancel was requested."""
+    if not is_cancelled(task_id):
+        return False
+    tasks_state[task_id]["status"] = "cancelled"
+    tasks_state[task_id]["message"] = "Cancelled by user."
+    tasks_state[task_id]["progress"] = 0
+    tasks_state[task_id]["clips"] = []
+    pipeline_logger.info(f"[{task_id}] CANCELLED at checkpoint")
+    return True
 
 # On-disk mirror of tasks_state so that a server restart leaves every
 # in-flight job as a clean INTERRUPTED card with Resume/Delete (SPRINT
@@ -704,6 +748,9 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
             pipeline_logger.error(f"[{task_id}] BAD_LENGTH: min={req.length_min} max={req.length_max}")
             return
 
+        if cancel_checkpoint(task_id):
+            return
+
         # ── Step 1: Metadata (tiny, no download) ──
         if req.url:
             set_status("Fetching video metadata and captions...", 5, "ingesting")
@@ -728,6 +775,9 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
         source_video = video_meta.get("filepath", "")
         tasks_state[task_id]["video_info"] = video_meta
         record_stage("ingest", f"title={video_meta.get('title')}")
+
+        if cancel_checkpoint(task_id):
+            return
 
         # ── Step 2: YouTube captions FIRST (no download needed) ──
         set_status("Checking for YouTube captions...", 12, "captions")
@@ -839,6 +889,9 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
             tasks_state[task_id]["transcript_words"] = words
             record_stage("transcribe", f"words={len(words)},is_mock={trans_res.get('is_mock', False)}")
 
+        if cancel_checkpoint(task_id):
+            return
+
         # ── Step 4: Clip selection ──
         # Use new UI fields for clip count and length
         clip_count = req.clip_count if req.clip_count and req.clip_count > 0 else req.max_clips
@@ -869,6 +922,9 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
 
         record_stage("select", f"candidates={len(clips_candidates)}")
 
+        if cancel_checkpoint(task_id):
+            return
+
         # ── Step 5: Download the video ONCE (low quality), cut locally ──
         selected = clips_candidates[: req.max_clips]
         video_for_render = source_video  # local file, if provided
@@ -897,11 +953,16 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
 
         record_stage("download_sections", f"video={video_for_render}")
 
+        if cancel_checkpoint(task_id):
+            return
+
         # ── Step 6: Render clips (cut each from the downloaded video) ──
         set_status(f"Rendering {len(selected)} vertical shorts...", 85, "rendering")
         rendered_clips = []
 
         for idx, cand in enumerate(selected):
+            if cancel_checkpoint(task_id):
+                return
             set_status(
                 f"Rendering clip {idx + 1}/{len(selected)}: '{cand.get('headline', 'Clip')}'...",
                 int(85 + (idx / len(selected)) * 13),
@@ -916,6 +977,8 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
                 layout=req.layout,
                 subtitle_style=req.caption_style or req.subtitle_style,
             )
+            if cancel_checkpoint(task_id):
+                return
             if render_res.get("success"):
                 render_res["score"] = cand.get("score", 90)
                 render_res["reason"] = cand.get("reason", "Strong viral hook.")
@@ -935,6 +998,9 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
             _release_lock()
         except Exception:
             pass
+
+        if cancel_checkpoint(task_id):
+            return
 
         # Never mark a job READY/completed with zero rendered clips — that
         # leaves the user seeing "READY" with nothing to show. If every clip
