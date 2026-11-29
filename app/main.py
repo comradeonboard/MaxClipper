@@ -1180,6 +1180,7 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
     import re
+    import urllib.parse
     yt_re = re.compile(
         r"^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{6,}",
         re.IGNORECASE,
@@ -1200,9 +1201,11 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
         if client and client in ("android", "android_vr", "web", "web_embedded", "web_safari", "mweb", "tv", "tv_embedded", "ios"):
             cmd += ["--extractor-args", f"youtube:player_client={client}"]
         if admin and visitor:
-            cmd += ["--extractor-args", f"youtube:visitor_data={visitor}"]
+            safe_visitor = urllib.parse.quote(visitor, safe="")
+            cmd += ["--extractor-args", f"youtube:visitor_data={safe_visitor}"]
         if admin and pot:
-            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs+{pot}"]
+            safe_pot = urllib.parse.quote(pot, safe="")
+            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs%2B{safe_pot}"]
         cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
         if res["returncode"] == 0:
@@ -1227,7 +1230,7 @@ async def validate_endpoint(request: Request, url: str = "", client: str = "", v
 
 
 @app.get("/api/debug/head")
-async def debug_head(request: Request, url: str = ""):
+async def debug_head(request: Request, url: str = "", respond_with: str = ""):
     """Admin-only network check for hosted video fallbacks."""
     user = getattr(request.state, "user", None)
     if not (user and is_admin_email(user.get("email", ""))):
@@ -1244,13 +1247,16 @@ async def debug_head(request: Request, url: str = ""):
             ),
             "Accept": "application/json,text/plain,*/*",
         }
-        res = requests.get(url, headers=headers, timeout=25, allow_redirects=True)
+        if respond_with:
+            headers["x-respond-with"] = respond_with
+        res = requests.get(url, headers=headers, timeout=60, allow_redirects=True)
         return {
             "status": res.status_code,
             "final_url": res.url[:300],
             "content_length": res.headers.get("Content-Length"),
             "content_type": res.headers.get("Content-Type"),
             "body": res.text[:500],
+            "has_yt_attestation": ("ytAtN(" in res.text or "ytAtR" in res.text),
         }
     except Exception as e:
         return {"status": 0, "error": str(e)[:300]}
