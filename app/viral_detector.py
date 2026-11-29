@@ -17,6 +17,104 @@ HIGH_EMOTION_WORDS = {
     "secret", "illegal", "hidden", "powerful", "weapon", "ai", "free", "viral"
 }
 
+
+def _build_segments_from_words(words: List[Dict[str, Any]], window: float = 40.0) -> List[Dict[str, Any]]:
+    """Build sentence-like segments capped at the requested clip length.
+
+    A long YouTube video with no punctuation used to become one giant segment,
+    which made the fallback return 3-6 minute clips. Time-windowed segments
+    keep every candidate inside the user's chosen length range.
+    """
+    if not words:
+        return []
+    segments: List[Dict[str, Any]] = []
+    start = float(words[0].get("start") or 0.0)
+    current: List[Dict[str, Any]] = []
+    last_end = start
+    for word in words:
+        ws = float(word.get("start") or last_end)
+        we = float(word.get("end") or ws)
+        if current and ws - start >= window:
+            segments.append({
+                "start": round(start, 2),
+                "end": round(last_end, 2),
+                "text": " ".join(str(w.get("word", "")) for w in current),
+                "words": list(current),
+            })
+            start = ws
+            current = []
+        current.append(word)
+        last_end = we
+    if current:
+        segments.append({
+            "start": round(start, 2),
+            "end": round(last_end, 2),
+            "text": " ".join(str(w.get("word", "")) for w in current),
+            "words": list(current),
+        })
+    return segments
+
+
+def _normalize_clips(
+    clips: List[Dict[str, Any]],
+    segments: List[Dict[str, Any]],
+    min_duration: float,
+    max_duration: float,
+    max_clips: int,
+) -> List[Dict[str, Any]]:
+    """Force every returned clip to respect length and count settings."""
+    fitted: List[Dict[str, Any]] = []
+    for item in clips or []:
+        try:
+            start = float(item.get("start", 0.0))
+            end = float(item.get("end", 0.0))
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            continue
+        base = dict(item)
+        if end - start > max_duration:
+            cursor = start
+            while cursor < end and len(fitted) < max_clips:
+                win_end = min(cursor + max_duration, end)
+                if win_end - cursor >= min_duration:
+                    clip = dict(base)
+                    clip.update({
+                        "start": round(cursor, 2),
+                        "end": round(win_end, 2),
+                        "duration": round(win_end - cursor, 1),
+                    })
+                    fitted.append(clip)
+                cursor = win_end + 5.0
+        elif end - start >= min_duration:
+            clip = dict(base)
+            clip.update({
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "duration": round(end - start, 1),
+            })
+            fitted.append(clip)
+        if len(fitted) >= max_clips:
+            break
+
+    selected: List[Dict[str, Any]] = []
+    for clip in fitted:
+        if any(not (clip["end"] <= s["start"] or clip["start"] >= s["end"]) for s in selected):
+            continue
+        selected.append(clip)
+        if len(selected) >= max_clips:
+            break
+
+    for clip in selected:
+        clip["segments"] = [
+            s for s in segments
+            if float(s.get("end", 0)) >= clip["start"]
+            and float(s.get("start", 0)) <= clip["end"]
+        ]
+        clip["text"] = " ".join(str(s.get("text", "")) for s in clip["segments"])
+    return selected[:max_clips]
+
+
 def analyze_viral_moments_heuristic(
     segments: List[Dict[str, Any]], 
     min_duration: float = 20.0, 
@@ -283,47 +381,62 @@ def detect_viral_clips(
         progress_callback("Analyzing retention curves, hooks & virality scores...", 70)
 
     segments = transcript_result.get("segments", [])
+    words = transcript_result.get("words", [])
     full_text = transcript_result.get("text", "")
 
     # Fallback: build segments from words if segments list is empty
-    if not segments:
-        words = transcript_result.get("words", [])
-        if words:
-            # Group words into sentences by punctuation or pauses
-            segments = []
-            current_words = []
-            current_start = words[0]["start"] if words else 0.0
-            for w in words:
-                if not current_words:
-                    current_start = w["start"]
-                current_words.append(w)
-                # Break on sentence-ending punctuation or long pause
-                if w.get("word", "").strip().endswith((".", "!", "?")) or (
-                    len(current_words) > 1 and w["end"] - current_words[-2]["end"] > 1.5
-                ):
-                    segments.append({
-                        "start": current_start,
-                        "end": current_words[-1]["end"],
-                        "text": " ".join(ww["word"] for ww in current_words),
-                        "words": current_words,
-                    })
-                    current_words = []
-            if current_words:
+    if not segments and words:
+        # Group words into sentences by punctuation or pauses
+        segments = []
+        current_words = []
+        current_start = words[0]["start"] if words else 0.0
+        for w in words:
+            if not current_words:
+                current_start = w["start"]
+            current_words.append(w)
+            # Break on sentence-ending punctuation or long pause
+            if w.get("word", "").strip().endswith((".", "!", "?")) or (
+                len(current_words) > 1 and w["end"] - current_words[-2]["end"] > 1.5
+            ):
                 segments.append({
                     "start": current_start,
                     "end": current_words[-1]["end"],
                     "text": " ".join(ww["word"] for ww in current_words),
                     "words": current_words,
                 })
-    
+                current_words = []
+        if current_words:
+            segments.append({
+                "start": current_start,
+                "end": current_words[-1]["end"],
+                "text": " ".join(ww["word"] for ww in current_words),
+                "words": current_words,
+            })
+
+    # A long video without punctuation can become one giant segment. Rebuild
+    # time-windowed segments so the heuristic can score real short candidates.
+    if words:
+        oversized = any(
+            float(s.get("end", 0)) - float(s.get("start", 0)) > max_duration
+            for s in segments
+        )
+        if oversized or len(segments) <= 1:
+            rebuilt = _build_segments_from_words(
+                words,
+                window=min(max(8.0, (min_duration or max_duration) * 0.4), 25.0),
+            )
+            if rebuilt:
+                segments = rebuilt
+
     if method == "gemini" or (api_key or GEMINI_API_KEY):
-        return analyze_viral_moments_gemini(full_text, segments, api_key or GEMINI_API_KEY)
+        clips = analyze_viral_moments_gemini(full_text, segments, api_key or GEMINI_API_KEY)
     elif method == "ollama":
-        return analyze_viral_moments_ollama(full_text, segments)
+        clips = analyze_viral_moments_ollama(full_text, segments)
     else:
-        return analyze_viral_moments_heuristic(
+        clips = analyze_viral_moments_heuristic(
             segments,
             min_duration=min_duration,
             max_duration=max_duration,
             max_clips=max_clips,
         )
+    return _normalize_clips(clips, segments, min_duration, max_duration, max_clips)

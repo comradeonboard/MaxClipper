@@ -99,6 +99,12 @@ def render_clip(
         source_start = float([l for l in lines if l.startswith('start_time:')][0].split(':')[1])
         source_duration = float([l for l in lines if l.startswith('duration:')][0].split(':')[1])
         source_end = source_start + source_duration
+        # Section downloads can be a fraction of a second short. Clamp instead
+        # of failing the whole job or rendering blank tail frames.
+        available = source_end - start_time
+        if available < duration:
+            duration = max(1.0, available - 0.1)
+            end_time = start_time + duration
         # Validate that clip_start/end are within source bounds
         assert source_start <= start_time < source_end, f"clip_start {start_time} outside source [{source_start}, {source_end})"  # noqa: E501
         assert 0 <= end_time <= source_end, f"clip_end {end_time} outside source [0, {source_end})"  # noqa: E501
