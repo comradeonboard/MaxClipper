@@ -9,7 +9,7 @@ import logging
 import time
 from typing import Dict, Any, Optional, List
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
+from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,7 +26,7 @@ from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
-    track_event, AUTH_EXEMPT_PATHS,
+    track_event, AUTH_EXEMPT_PATHS, is_admin_email,
 )
 
 app = FastAPI(
@@ -1175,8 +1175,8 @@ async def _janitor_loop():
 
 
 @app.get("/api/validate")
-async def validate_endpoint(url: str = ""):
-    """Validate a YouTube URL and return title/duration when available."""
+async def validate_endpoint(request: Request, url: str = "", client: str = ""):
+    """Validate a YouTube URL. Admins can request verbose diagnostics."""
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
     import re
@@ -1186,15 +1186,21 @@ async def validate_endpoint(url: str = ""):
     )
     if not yt_re.match(url):
         return {"success": False, "error": "That does not look like a YouTube link."}
+    user = getattr(request.state, "user", None)
+    admin = bool(user and is_admin_email(user.get("email", "")))
     try:
         cmd = [
             _ytdlp_bin(), "--no-playlist", "--skip-download", "--dump-json",
             "--socket-timeout", "20", "--js-runtimes", "node",
         ]
+        if admin:
+            cmd.append("-v")
         cmd += youtube_cookie_args()
         cmd += youtube_pot_args()
+        if client and client in ("android", "android_vr", "web", "web_safari", "mweb", "tv", "ios"):
+            cmd += ["--extractor-args", f"youtube:player_client={client}"]
         cmd.append(url)
-        res = await _run_subprocess_async(cmd, timeout=45.0, label="validate")
+        res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
         if res["returncode"] == 0:
             import json as _json
             data = _json.loads(res["stdout"].decode("utf-8", errors="replace"))
@@ -1204,8 +1210,15 @@ async def validate_endpoint(url: str = ""):
                 "duration": data.get("duration", 0),
                 "thumbnail": data.get("thumbnail", ""),
             }
-    except Exception:
-        pass
+        if admin:
+            return {
+                "success": False,
+                "error": "yt-dlp failed",
+                "error_detail": res["stderr"].decode("utf-8", errors="replace")[-6000:],
+            }
+    except Exception as e:
+        if admin:
+            return {"success": False, "error": "yt-dlp failed", "error_detail": str(e)}
     return {"success": True, "title": url, "duration": 0, "thumbnail": ""}
 
 
