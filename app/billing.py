@@ -8,6 +8,7 @@ import hmac
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import requests
 from fastapi import APIRouter, Request
@@ -314,6 +315,40 @@ async def billing_checkout(request: Request):
     return {"success": True, "authorization_url": data.get("data", {}).get("authorization_url")}
 
 
+@billing_router.get("/api/billing/verify")
+async def billing_verify(request: Request):
+    user = getattr(request.state, "user", None)
+    if not user:
+        return JSONResponse({"detail": "Please sign in."}, status_code=401)
+    reference = request.query_params.get("reference", "").strip()
+    if not reference:
+        return JSONResponse({"detail": "Missing payment reference."}, status_code=400)
+
+    status, existing = sb_get(
+        "/rest/v1/payments?select=id&reference=eq." + quote(reference)
+    )
+    if status == 200 and existing:
+        return {"success": True, "already_recorded": True}
+
+    status, data = _paystack("transaction/verify/" + quote(reference), method="GET")
+    tx = data.get("data") or {}
+    if status >= 400 or tx.get("status") != "success":
+        return JSONResponse({"detail": "Payment is not confirmed yet."}, status_code=400)
+    if int(tx.get("amount", 0) or 0) < AMOUNT_KOBO:
+        return JSONResponse({"detail": "Payment amount does not match the Pro plan."}, status_code=400)
+
+    meta = tx.get("metadata") or {}
+    if meta.get("user_id") and meta.get("user_id") != user["id"]:
+        return JSONResponse({"detail": "This payment belongs to another account."}, status_code=403)
+
+    _record_payment(user["id"], tx.get("reference", reference), tx.get("amount", AMOUNT_KOBO), "paid")
+    if meta.get("purpose") == "subscription_auth":
+        auth_code = (tx.get("authorization") or {}).get("authorization_code", "")
+        if auth_code:
+            _create_subscription(tx.get("email", ""), user["id"], auth_code)
+    return {"success": True, "plan": "pro"}
+
+
 @billing_router.post("/api/billing/webhook")
 async def billing_webhook(request: Request):
     if not PAYSTACK_SECRET_KEY:
@@ -351,9 +386,25 @@ async def billing_webhook(request: Request):
 @billing_router.get("/billing/callback", response_class=HTMLResponse)
 async def billing_callback():
     return """<!doctype html><html><head><meta charset="utf-8">
-    <meta http-equiv="refresh" content="4;url=/">
     <title>Payment received - Max Clipper</title>
     <style>body{background:#0b0d12;color:#eef1f7;font:16px system-ui;display:grid;
     place-items:center;min-height:100vh;text-align:center}a{color:#21d4c2}</style></head>
-    <body><div><h1>Payment received</h1><p>Your account is being upgraded. Taking you back to the app...</p>
-    <p><a href="/">Click here if you are not redirected</a></p></div></body></html>"""
+    <body><div><h1>Payment received</h1>
+    <p id="msg">Confirming your payment...</p>
+    <p><a href="/">Click here if you are not redirected</a></p></div>
+    <script>
+    (function(){
+      var msg=document.getElementById('msg');
+      var ref=new URLSearchParams(location.search).get('reference');
+      var token=localStorage.getItem('mc_token');
+      if(!ref||!token){setTimeout(function(){location.replace('/')},2000);return;}
+      fetch('/api/billing/verify?reference='+encodeURIComponent(ref),
+        {headers:{Authorization:'Bearer '+token}})
+        .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})})
+        .then(function(x){
+          msg.textContent=x.ok?'Payment confirmed. Unlocking Pro...':'Still confirming. Check back in a few seconds.';
+          setTimeout(function(){location.replace('/')},x.ok?1200:3500);
+        })
+        .catch(function(){setTimeout(function(){location.replace('/')},2500)});
+    })();
+    </script></body></html>"""
