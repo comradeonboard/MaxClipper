@@ -35,6 +35,7 @@ AUTH_EXEMPT_PATHS = {
     "/api/billing/webhook",
     "/api/billing/config",
     "/api/billing/callback",
+    "/api/publish/youtube/callback",
     "/api/auth/signup",
     "/api/auth/login",
 }
@@ -71,6 +72,11 @@ def sb_patch(path: str, payload: dict):
     headers["Prefer"] = "return=representation"
     r = requests.patch(SUPABASE_URL + path, headers=headers, json=payload, timeout=20)
     return r.status_code, r.json() if r.content else None
+
+
+def sb_delete(path: str):
+    r = requests.delete(SUPABASE_URL + path, headers=_sb_headers(), timeout=20)
+    return r.status_code
 
 
 def verify_token(token: str):

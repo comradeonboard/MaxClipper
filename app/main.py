@@ -24,6 +24,7 @@ from app.transcriber import transcribe_audio
 from app.viral_detector import detect_viral_clips
 from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
+from app.publishing import publishing_router
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
     track_event, create_event, sb_get, latest_remote_status,
@@ -40,6 +41,7 @@ app = FastAPI(
 )
 
 app.include_router(billing_router)
+app.include_router(publishing_router)
 
 # Enable CORS
 app.add_middleware(

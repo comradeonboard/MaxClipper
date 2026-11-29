@@ -83,6 +83,51 @@
     location.replace('/login');
   });
 
+  var connectBtn = document.getElementById('mc-connect-youtube');
+  if (connectBtn) {
+    connectBtn.addEventListener('click', async function () {
+      closeMenu();
+      if (connectBtn.dataset.connected === 'true') {
+        if (!confirm('Disconnect this YouTube account?')) return;
+        try {
+          await fetch('/api/publish/youtube/disconnect', {
+            method: 'POST', headers: authHeaders()
+          });
+          connectBtn.dataset.connected = 'false';
+          connectBtn.textContent = 'Connect YouTube';
+          alert('YouTube disconnected.');
+        } catch (err) {
+          alert(err.message);
+        }
+        return;
+      }
+      try {
+        var res = await fetch('/api/publish/youtube/connect', { headers: authHeaders() });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Could not connect YouTube.');
+        window.location.href = data.authorization_url;
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  }
+
+  async function refreshYouTubeStatus() {
+    if (!connectBtn) return;
+    try {
+      var res = await fetch('/api/publish/youtube/status', { headers: authHeaders() });
+      var data = await res.json();
+      connectBtn.dataset.connected = data.connected ? 'true' : 'false';
+      connectBtn.textContent = data.connected
+        ? 'YouTube: ' + (data.channel_title || 'Connected')
+        : 'Connect YouTube';
+    } catch (err) {
+      connectBtn.dataset.connected = 'false';
+      connectBtn.textContent = 'Connect YouTube';
+    }
+  }
+  window.refreshYouTubeStatus = refreshYouTubeStatus;
+
   function authHeaders(extra) {
     var h = extra || {};
     if (h instanceof Headers) { h.set('Authorization', 'Bearer ' + token); return h; }
@@ -155,28 +200,38 @@
     var label = d.plan === 'admin' ? 'Admin - Unlimited'
       : d.plan === 'pro' ? 'Pro'
       : 'Free ' + (d.jobs_used || 0) + '/2';
+    window.mcPlan = d.plan;
     var planEl = document.getElementById('mc-account-strip');
-    if (!planEl) return d;
-    var hello = document.createElement('span');
-    hello.textContent = 'Hello, ';
-    var email = document.createElement('b');
-    email.textContent = localStorage.getItem('mc_email') || 'creator';
-    hello.appendChild(email);
-    var pill = document.createElement('span');
-    pill.className = 'mc-plan-pill';
-    pill.textContent = label;
-    planEl.textContent = '';
-    planEl.appendChild(hello);
-    planEl.appendChild(pill);
+    if (planEl) {
+      var hello = document.createElement('span');
+      hello.textContent = 'Hello, ';
+      var email = document.createElement('b');
+      email.textContent = localStorage.getItem('mc_email') || 'creator';
+      hello.appendChild(email);
+      var pill = document.createElement('span');
+      pill.className = 'mc-plan-pill';
+      pill.textContent = label;
+      planEl.textContent = '';
+      planEl.appendChild(hello);
+      planEl.appendChild(pill);
+    }
     document.getElementById('mc-upgrade').style.display = unlimited ? 'none' : '';
     document.getElementById('mc-admin').style.display = d.plan === 'admin' ? '' : 'none';
+    if (connectBtn) connectBtn.style.display = unlimited ? '' : 'none';
+    document.querySelectorAll('.publish-control').forEach(function (el) {
+      el.classList.toggle('hidden', !unlimited);
+    });
     return d;
   }
 
   function refreshBillingStatus() {
     return fetch('/api/billing/status')
       .then(function (r) { return r.json(); })
-      .then(applyBillingStatus)
+      .then(function (d) {
+        applyBillingStatus(d);
+        if (d.plan === 'pro' || d.plan === 'admin') refreshYouTubeStatus();
+        return d;
+      })
       .catch(function () {});
   }
 
