@@ -403,20 +403,20 @@ async def billing_callback():
     place-items:center;min-height:100vh;text-align:center}a{color:#21d4c2}</style></head>
     <body><div><h1>Payment received</h1>
     <p id="msg">Confirming your payment...</p>
-    <p><a href="/">Click here if you are not redirected</a></p></div>
+    <p><a href="/app">Click here if you are not redirected</a></p></div>
     <script>
     (function(){
       var msg=document.getElementById('msg');
       var ref=new URLSearchParams(location.search).get('reference');
       var token=localStorage.getItem('mc_token');
-      if(!ref||!token){setTimeout(function(){location.replace('/')},2000);return;}
+      if(!ref||!token){setTimeout(function(){location.replace('/app')},2000);return;}
       fetch('/api/billing/verify?reference='+encodeURIComponent(ref),
         {headers:{Authorization:'Bearer '+token}})
         .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})})
         .then(function(x){
           msg.textContent=x.ok?'Payment confirmed. Unlocking Pro...':'Still confirming. Check back in a few seconds.';
-          setTimeout(function(){location.replace('/')},x.ok?1200:3500);
+          setTimeout(function(){location.replace('/app')},x.ok?1200:3500);
         })
-        .catch(function(){setTimeout(function(){location.replace('/')},2500)});
+        .catch(function(){setTimeout(function(){location.replace('/app')},2500)});
     })();
     </script></body></html>"""

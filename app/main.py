@@ -9,7 +9,7 @@ import logging
 import time
 from typing import Dict, Any, Optional, List
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException
+from fastapi import FastAPI, UploadFile, File, BackgroundTasks, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from app.config import (
     BASE_DIR, OUTPUTS_DIR, CLIPS_DIR, DOWNLOADS_DIR, STATIC_DIR,
-    YOUTUBE_COOKIES_PATH, youtube_cookie_args,
+    YOUTUBE_COOKIES_PATH, youtube_cookie_args, youtube_pot_args,
 )
 from app.downloader import save_uploaded_file
 from app.transcriber import transcribe_audio
@@ -26,7 +26,7 @@ from app.video_engine import render_clip
 from app.clip_editor import adjust_and_reexport_clip
 from app.billing import (
     billing_router, verify_token, ensure_profile, check_access,
-    track_event, AUTH_EXEMPT_PATHS,
+    track_event, AUTH_EXEMPT_PATHS, is_admin_email,
 )
 
 app = FastAPI(
@@ -78,6 +78,12 @@ def serve_login():
     return FileResponse(STATIC_DIR / "login.html")
 
 
+@app.get("/admin", response_class=FileResponse)
+def serve_admin():
+    """Owner-only analytics dashboard."""
+    return FileResponse(STATIC_DIR / "landing" / "admin.html")
+
+
 @app.get("/favicon.ico", include_in_schema=False)
 def serve_favicon():
     """Round favicon for the app."""
@@ -85,6 +91,11 @@ def serve_favicon():
 
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount(
+    "/assets",
+    StaticFiles(directory=str(STATIC_DIR / "landing" / "assets")),
+    name="landing-assets",
+)
 
 # In-memory task state tracking for real-time progress
 tasks_state: Dict[str, Dict[str, Any]] = {}
@@ -393,12 +404,13 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
     """
     import json
     last_err = ""
-    for client in (None, "android", "web", "tv_embedded", "web_safari", "mweb", "ios"):
+    for client in (None, "android", "web", "android_vr", "tv_embedded", "web_safari", "mweb", "ios"):
         try:
             yt = _ytdlp_bin()
             cmd = [yt, "--no-playlist", "--skip-download", "--dump-json",
                    "--socket-timeout", "20", "--js-runtimes", "node"]
             cmd += youtube_cookie_args()
+            cmd += youtube_pot_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
             cmd.append(url)
@@ -450,6 +462,10 @@ async def _download_audio_from_url(url: str, work_dir: str = "", progress_callba
         "--retries", "3", "--fragment-retries", "3",
         "--socket-timeout", "15",
         "--js-runtimes", "node",
+    ]
+    cmd += youtube_cookie_args()
+    cmd += youtube_pot_args()
+    cmd += [
         "--extract-audio",
         "--audio-format", "wav",
         "--audio-quality", "192",
@@ -511,7 +527,7 @@ async def _download_sections(
     ]
 
     # Client ladder: None = let yt-dlp choose (most reliable today).
-    client_ladder = [None, "android", "web_safari", "tv", "ios"]
+    client_ladder = [None, "android", "android_vr", "web_safari", "tv", "ios"]
 
     last_err = "Unknown error"
 
@@ -539,6 +555,7 @@ async def _download_sections(
             if shutil.which("node"):
                 cmd += ["--js-runtimes", "node"]
             cmd += youtube_cookie_args()
+            cmd += youtube_pot_args()
             if client:
                 cmd += ["--extractor-args", f"youtube:player_client={client}"]
 
@@ -958,8 +975,14 @@ async def health_check():
 
 
 @app.get("/")
+def serve_landing():
+    """The public entry point is the landing page, served by Render."""
+    return FileResponse(STATIC_DIR / "landing" / "index.html")
+
+
+@app.get("/app")
 def serve_index():
-    """Serve the bundled frontend studio."""
+    """Serve the bundled frontend studio after sign-in."""
     return FileResponse(STATIC_DIR / "index.html")
 
 
@@ -1152,8 +1175,8 @@ async def _janitor_loop():
 
 
 @app.get("/api/validate")
-async def validate_endpoint(url: str = ""):
-    """Validate a YouTube URL and return title/duration when available."""
+async def validate_endpoint(request: Request, url: str = "", client: str = "", visitor: str = "", pot: str = ""):
+    """Validate a YouTube URL. Admins can request verbose diagnostics."""
     if not url:
         raise HTTPException(status_code=400, detail="url is required")
     import re
@@ -1163,14 +1186,25 @@ async def validate_endpoint(url: str = ""):
     )
     if not yt_re.match(url):
         return {"success": False, "error": "That does not look like a YouTube link."}
+    user = getattr(request.state, "user", None)
+    admin = bool(user and is_admin_email(user.get("email", "")))
     try:
         cmd = [
             _ytdlp_bin(), "--no-playlist", "--skip-download", "--dump-json",
             "--socket-timeout", "20", "--js-runtimes", "node",
         ]
+        if admin:
+            cmd.append("-vv")
         cmd += youtube_cookie_args()
+        cmd += youtube_pot_args()
+        if client and client in ("android", "android_vr", "web", "web_embedded", "web_safari", "mweb", "tv", "tv_embedded", "ios"):
+            cmd += ["--extractor-args", f"youtube:player_client={client}"]
+        if admin and visitor:
+            cmd += ["--extractor-args", f"youtube:visitor_data={visitor}"]
+        if admin and pot:
+            cmd += ["--extractor-args", f"youtube:po_token=mweb.gvs+{pot}"]
         cmd.append(url)
-        res = await _run_subprocess_async(cmd, timeout=45.0, label="validate")
+        res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
         if res["returncode"] == 0:
             import json as _json
             data = _json.loads(res["stdout"].decode("utf-8", errors="replace"))
@@ -1180,9 +1214,46 @@ async def validate_endpoint(url: str = ""):
                 "duration": data.get("duration", 0),
                 "thumbnail": data.get("thumbnail", ""),
             }
-    except Exception:
-        pass
+        if admin:
+            return {
+                "success": False,
+                "error": "yt-dlp failed",
+                "error_detail": res["stderr"].decode("utf-8", errors="replace")[-6000:],
+            }
+    except Exception as e:
+        if admin:
+            return {"success": False, "error": "yt-dlp failed", "error_detail": str(e)}
     return {"success": True, "title": url, "duration": 0, "thumbnail": ""}
+
+
+@app.get("/api/debug/head")
+async def debug_head(request: Request, url: str = ""):
+    """Admin-only network check for hosted video fallbacks."""
+    user = getattr(request.state, "user", None)
+    if not (user and is_admin_email(user.get("email", ""))):
+        raise HTTPException(status_code=404, detail="Not found")
+    import requests
+    if not url.startswith("http://") and not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="url is required")
+    try:
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json,text/plain,*/*",
+        }
+        res = requests.get(url, headers=headers, timeout=25, allow_redirects=True)
+        return {
+            "status": res.status_code,
+            "final_url": res.url[:300],
+            "content_length": res.headers.get("Content-Length"),
+            "content_type": res.headers.get("Content-Type"),
+            "body": res.text[:500],
+        }
+    except Exception as e:
+        return {"status": 0, "error": str(e)[:300]}
 
 
 @app.get("/api/tasks")

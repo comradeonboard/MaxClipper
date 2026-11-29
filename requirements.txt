@@ -3,6 +3,7 @@ uvicorn[standard]>=0.28.0
 yt-dlp>=2024.3.10
 # With JS runtime (node) and ejs solver package:
 yt-dlp[default]>=2024.3.10
+bgutil-ytdlp-pot-provider==2.0.2
 python-multipart>=0.0.9
 aiofiles>=23.2.1
 requests>=2.31.0
