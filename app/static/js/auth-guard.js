@@ -7,14 +7,12 @@
 
   var style = document.createElement('style');
   style.textContent = [
-    '.app-bar-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}',
-    '.mc-upgrade{background:#7c5cff;color:#fff;border:0;border-radius:999px;padding:7px 13px;',
-    'cursor:pointer;font:700 12px system-ui;white-space:nowrap}',
-    '.mc-menu{position:relative}',
+    '.app-bar-status{flex:0 0 auto;overflow:visible}',
+    '.mc-menu{position:relative;flex:0 0 auto}',
     '.mc-menu-btn{display:flex;align-items:center;gap:7px;background:var(--bg-surface);color:var(--text-primary);',
     'border:1px solid var(--border);border-radius:999px;padding:7px 12px;cursor:pointer;font:600 12px system-ui;white-space:nowrap}',
     '.mc-menu-panel{position:absolute;top:calc(100% + 10px);right:0;z-index:200;display:flex;flex-direction:column;gap:4px;',
-    'min-width:195px;padding:8px;background:var(--bg-surface);border:1px solid var(--border);',
+    'min-width:195px;max-width:calc(100vw - 24px);padding:8px;background:var(--bg-surface);border:1px solid var(--border);',
     'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.45)}',
     '.mc-menu-panel.hidden{display:none}',
     '.mc-menu-panel .app-bar-tab,.mc-menu-link{display:block;width:100%;text-align:left;background:transparent;',
@@ -23,6 +21,8 @@
     '.mc-menu-panel .app-bar-tab:hover,.mc-menu-link:hover,.mc-menu-panel .app-bar-tab.active{',
     'background:var(--bg-primary);color:var(--text-primary)}',
     '.mc-menu-link.admin-link{background:rgba(33,212,194,.14);color:#21d4c2}',
+    '.mc-menu-link.upgrade-link{background:#7c5cff;color:#fff}',
+    '.mc-menu-link.upgrade-link:hover{background:#6b4dea;color:#fff}',
     '.account-strip{max-width:760px;margin:0 auto 16px;padding:12px 16px;background:var(--bg-surface);',
     'border:1px solid var(--border);border-radius:14px;color:var(--text-secondary);font:14px/1.5 system-ui;',
     'display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
@@ -39,7 +39,6 @@
     '.mc-modal button.ghost{background:#262b38;color:#eef1f7}',
     '.mc-modal small{display:block;color:#9aa3b5;margin-top:12px;font-size:12px}',
     '@media (max-width: 480px){',
-    '.mc-upgrade{padding:6px 10px;font-size:11px}',
     '.mc-menu-btn{padding:6px 9px;font-size:11px}',
     '.mc-menu-panel{right:0;min-width:175px}',
     '.account-strip{font-size:13px;padding:10px 12px}',
@@ -49,13 +48,6 @@
     '}'
   ].join('');
   document.head.appendChild(style);
-
-  var slot = document.getElementById('mc-account-slot');
-  var upgradeBtn = document.createElement('button');
-  upgradeBtn.className = 'mc-upgrade';
-  upgradeBtn.id = 'mc-upgrade';
-  upgradeBtn.textContent = 'Upgrade';
-  if (slot) slot.insertBefore(upgradeBtn, slot.firstChild);
 
   var menuBtn = document.getElementById('mc-menu-btn');
   var menuPanel = document.getElementById('mc-menu-panel');

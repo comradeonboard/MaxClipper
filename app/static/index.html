@@ -30,7 +30,15 @@
         </div>
         <span class="app-bar-logo-text">Max Clipper</span>
       </a>
-      <div class="app-bar-actions" id="mc-account-slot">
+      <div class="app-bar-status">
+        <span class="status-chip chip-secondary">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+          </svg>
+          Clip finder: algorithmic, runs locally
+        </span>
         <div class="mc-menu">
           <button type="button" class="mc-menu-btn" id="mc-menu-btn" aria-expanded="false" aria-controls="mc-menu-panel">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
@@ -44,28 +52,12 @@
             <button class="app-bar-tab active" data-tab="create">Create</button>
             <button class="app-bar-tab" data-tab="library">Library</button>
             <button class="app-bar-tab" data-tab="settings">Settings</button>
+            <button class="mc-menu-link upgrade-link" id="mc-upgrade">Upgrade</button>
             <button class="mc-menu-link" id="mc-connect-youtube" style="display:none">Connect YouTube</button>
             <a class="mc-menu-link admin-link" id="mc-admin" href="/admin" style="display:none">Analytics</a>
             <button class="mc-menu-link" id="mc-logout">Log out</button>
           </div>
         </div>
-      </div>
-      <div class="app-bar-status">
-        <span class="status-chip ready" id="engine-status">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-            <polyline points="22 4 12 14.01 9 11.01"></polyline>
-          </svg>
-          Engine ready
-        </span>
-        <span class="status-chip chip-secondary">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="2" y1="12" x2="22" y2="12"></line>
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-          </svg>
-          Clip finder: algorithmic, runs locally
-        </span>
       </div>
     </div>
   </header>
