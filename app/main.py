@@ -949,7 +949,12 @@ async def health_check():
         version = importlib.metadata.version("maxclipper")
     except Exception:
         version = "unknown"
-    return {"status": "ok", "name": "Max Clipper", "version": version}
+    return {
+        "status": "ok",
+        "name": "Max Clipper",
+        "version": version,
+        "youtube_cookies": bool(YOUTUBE_COOKIES_PATH),
+    }
 
 
 @app.get("/")

@@ -1258,6 +1258,8 @@ body {
   .status-chip svg { width: 10px; height: 10px; }
   .caption-style-grid { grid-template-columns: repeat(2, 1fr); }
   .aspect-ratio-grid { grid-template-columns: 1fr; }
+  .time-range-row { grid-template-columns: 1fr; }
+  .time-input { width: 100%; font-size: 16px; }
   .clip-grid { grid-template-columns: 1fr; }
   .video-card-header { flex-direction: column; }
   .video-thumbnail { width: 100%; height: 120px; }
