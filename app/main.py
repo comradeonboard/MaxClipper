@@ -445,7 +445,7 @@ async def _fetch_metadata_and_captions(url: str) -> Dict[str, Any]:
     return {"success": False, "error": last_err or "Metadata fetch failed"}
 
 
-async def _download_audio_from_url(url: str, work_dir: str = "", progress_callback=None) -> str:
+async def _download_audio_from_url(url: str, work_dir: str = "", progress_callback=None, error_holder: dict = None) -> str:
     """Download low-bitrate audio (~64 kbps) from a URL for analysis only.
 
     Each job gets its OWN work directory so two same-link jobs can never
@@ -478,11 +478,15 @@ async def _download_audio_from_url(url: str, work_dir: str = "", progress_callba
     try:
         res = await _run_subprocess_async(cmd, timeout=180.0, label="audio-download")
         if res["timed_out"]:
+            if error_holder is not None:
+                error_holder["raw"] = "Audio download timed out after 180 seconds"
             pipeline_logger.warning("Audio download timed out (180s)")
             return ""
         if res["returncode"] == 0 and Path(audio_path).exists():
             return audio_path
         err = res["stderr"].decode("utf-8", errors="replace")[:500] if res["stderr"] else "Unknown error"
+        if error_holder is not None:
+            error_holder["raw"] = err
         pipeline_logger.error(f"Audio download failed: {err}")
         try:
             Path(audio_path).unlink(missing_ok=True)
@@ -490,6 +494,8 @@ async def _download_audio_from_url(url: str, work_dir: str = "", progress_callba
             pass
         return ""
     except Exception as e:
+        if error_holder is not None:
+            error_holder["raw"] = str(e)
         pipeline_logger.error(f"Audio download error: {e}")
         return ""
 
@@ -778,39 +784,40 @@ def run_processing_pipeline(task_id: str, req: ProcessRequest, user_id: str = ""
                     audio_path = ""
             elif req.url:
                 # Step 3: Try YouTube URL audio download (last resort)
+                audio_error = {}
                 try:
-                    audio_path = _run_async(_download_audio_from_url(req.url, str(OUTPUTS_DIR / f"work_{task_id}")))
+                    audio_path = _run_async(_download_audio_from_url(
+                        req.url,
+                        str(OUTPUTS_DIR / f"work_{task_id}"),
+                        error_holder=audio_error,
+                    ))
                 except Exception as e:
                     pipeline_logger.error(f"[{task_id}] Audio download exception: {e}")
+                    audio_error["raw"] = str(e)
                     audio_path = ""
             else:
                 audio_path = ""
 
             if not audio_path:
-                # Determine error type and user message
-                err_msg = ""
+                raw_error = audio_error.get("raw", "") if req.url else ""
                 if not source_video and not req.url:
-                    err_msg = "No internet connection."
+                    message = "No video source was provided."
                 elif source_video and not Path(source_video).exists():
-                    err_msg = "FFmpeg could not read the video."
+                    raw_error = raw_error or "FFmpeg could not read the video file."
+                    message = "Could not read the uploaded video."
                 elif req.url:
-                    err_msg = "YouTube blocked the download. Run `maxclipper update` and try again."
+                    message = "Could not download this video."
                 else:
-                    err_msg = "Audio download failed. Run `maxclipper update` and try again."
+                    message = "Could not prepare audio for captions."
 
-                # Save full error to log file
+                # Save the raw yt-dlp/FFmpeg error for diagnostics only.
                 import platformdirs
                 log_dir = platformdirs.user_log_dir("MaxClipper")
                 os.makedirs(log_dir, exist_ok=True)
                 log_path = Path(log_dir) / f"job-{task_id}.log"
                 with open(log_path, "a") as f:
-                    f.write(f"\n--- Audio download error ---\n{err_msg}\n--- End ---\n")
-                tasks_state[task_id]["status"] = "failed"
-                tasks_state[task_id]["error"] = err_msg
-                # No audio available for transcription
-                trans_res = {"success": False, "words": [], "is_mock": False}
-                tasks_state[task_id]["transcript_words"] = []
-                pipeline_logger.error(f"[{task_id}] {err_msg}")
+                    f.write(f"\n--- Audio download error ---\n{message}\n{raw_error}\n--- End ---\n")
+                fail_with(message, raw_error, "downloading")
                 return  # EXIT EARLY: no audio, no transcription possible
             else:
                 # Audio is available — extract transcript words

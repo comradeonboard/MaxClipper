@@ -30,11 +30,25 @@
         </div>
         <span class="app-bar-logo-text">Max Clipper</span>
       </a>
-      <nav class="app-bar-tabs">
-        <button class="app-bar-tab active" data-tab="create">Create</button>
-        <button class="app-bar-tab" data-tab="library">Library</button>
-        <button class="app-bar-tab" data-tab="settings">Settings</button>
-      </nav>
+      <div class="app-bar-actions" id="mc-account-slot">
+        <div class="mc-menu">
+          <button type="button" class="mc-menu-btn" id="mc-menu-btn" aria-expanded="false" aria-controls="mc-menu-panel">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <line x1="4" y1="7" x2="20" y2="7"></line>
+              <line x1="4" y1="12" x2="20" y2="12"></line>
+              <line x1="4" y1="17" x2="20" y2="17"></line>
+            </svg>
+            Menu
+          </button>
+          <div class="mc-menu-panel hidden" id="mc-menu-panel">
+            <button class="app-bar-tab active" data-tab="create">Create</button>
+            <button class="app-bar-tab" data-tab="library">Library</button>
+            <button class="app-bar-tab" data-tab="settings">Settings</button>
+            <a class="mc-menu-link admin-link" id="mc-admin" href="/admin" style="display:none">Analytics</a>
+            <button class="mc-menu-link" id="mc-logout">Log out</button>
+          </div>
+        </div>
+      </div>
       <div class="app-bar-status">
         <span class="status-chip ready" id="engine-status">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -43,7 +57,7 @@
           </svg>
           Engine ready
         </span>
-        <span class="status-chip">
+        <span class="status-chip chip-secondary">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"></circle>
             <line x1="2" y1="12" x2="22" y2="12"></line>
@@ -57,8 +71,9 @@
 
   <!-- Main Content -->
   <main class="main-content">
+    <div class="account-strip" id="mc-account-strip">Account</div>
     <div class="notice-banner" role="status">
-      <strong>Update:</strong> YouTube links are temporarily being blocked by YouTube’s bot checks. We’re working on it. Any failed job caused by this will not count against your quota.
+      <strong>Update:</strong> YouTube links are processed in the background on a private computer. Failed jobs do not count against your quota.
     </div>
 
     <!-- Create Tab -->

@@ -7,14 +7,28 @@
 
   var style = document.createElement('style');
   style.textContent = [
-    '.mc-account{position:fixed;top:64px;right:12px;z-index:9999;display:flex;gap:6px;align-items:center;',
-    'background:#171b25;border:1px solid #262b38;border-radius:999px;padding:5px 8px 5px 12px;',
-    'font:12px system-ui;color:#9aa3b5;box-shadow:0 8px 24px rgba(0,0,0,.3);max-width:calc(100% - 24px)}',
-    '.mc-account span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
-    '.mc-account b{color:#eef1f7;font-weight:600}',
-    '.mc-account button,.mc-account a.admin-link{background:#262b38;border:0;color:#eef1f7;border-radius:999px;padding:5px 10px;cursor:pointer;font:12px system-ui;flex:0 0 auto;text-decoration:none}',
-    '.mc-account a.admin-link{background:#21d4c2;color:#06110f;font-weight:700}',
-    '.mc-account button.up{background:#7c5cff;color:#fff}',
+    '.app-bar-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}',
+    '.mc-upgrade{background:#7c5cff;color:#fff;border:0;border-radius:999px;padding:7px 13px;',
+    'cursor:pointer;font:700 12px system-ui;white-space:nowrap}',
+    '.mc-menu{position:relative}',
+    '.mc-menu-btn{display:flex;align-items:center;gap:7px;background:var(--bg-surface);color:var(--text-primary);',
+    'border:1px solid var(--border);border-radius:999px;padding:7px 12px;cursor:pointer;font:600 12px system-ui;white-space:nowrap}',
+    '.mc-menu-panel{position:absolute;top:calc(100% + 10px);right:0;z-index:200;display:flex;flex-direction:column;gap:4px;',
+    'min-width:195px;padding:8px;background:var(--bg-surface);border:1px solid var(--border);',
+    'border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.45)}',
+    '.mc-menu-panel.hidden{display:none}',
+    '.mc-menu-panel .app-bar-tab,.mc-menu-link{display:block;width:100%;text-align:left;background:transparent;',
+    'color:var(--text-secondary);border:0;border-radius:9px;padding:10px 12px;cursor:pointer;',
+    'font:600 13px system-ui;text-decoration:none}',
+    '.mc-menu-panel .app-bar-tab:hover,.mc-menu-link:hover,.mc-menu-panel .app-bar-tab.active{',
+    'background:var(--bg-primary);color:var(--text-primary)}',
+    '.mc-menu-link.admin-link{background:rgba(33,212,194,.14);color:#21d4c2}',
+    '.account-strip{max-width:760px;margin:0 auto 16px;padding:12px 16px;background:var(--bg-surface);',
+    'border:1px solid var(--border);border-radius:14px;color:var(--text-secondary);font:14px/1.5 system-ui;',
+    'display:flex;align-items:center;gap:10px;flex-wrap:wrap}',
+    '.account-strip b{color:var(--text-primary);font-weight:700}',
+    '.mc-plan-pill{padding:4px 10px;border-radius:999px;background:var(--bg-primary);border:1px solid var(--border);',
+    'color:var(--text-primary);font:700 12px system-ui;white-space:nowrap}',
     '.mc-modal{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;background:rgba(0,0,0,.72);padding:12px}',
     '.mc-modal .box{width:min(440px,100%);background:#171b25;border:1px solid #262b38;',
     'border-radius:18px;padding:28px;color:#eef1f7;font:15px/1.55 system-ui;box-shadow:0 20px 60px rgba(0,0,0,.5)}',
@@ -25,9 +39,10 @@
     '.mc-modal button.ghost{background:#262b38;color:#eef1f7}',
     '.mc-modal small{display:block;color:#9aa3b5;margin-top:12px;font-size:12px}',
     '@media (max-width: 480px){',
-    '.mc-account{top:auto;bottom:12px;left:12px;right:12px;justify-content:center;padding:6px}',
-    '.mc-account span{font-size:11px;max-width:52vw}',
-    '.mc-account button,.mc-account a.admin-link{padding:7px 10px;font-size:12px}',
+    '.mc-upgrade{padding:6px 10px;font-size:11px}',
+    '.mc-menu-btn{padding:6px 9px;font-size:11px}',
+    '.mc-menu-panel{right:0;min-width:175px}',
+    '.account-strip{font-size:13px;padding:10px 12px}',
     '.mc-modal .box{padding:22px;max-height:calc(100vh - 24px);overflow-y:auto}',
     '.mc-modal h2{font-size:1.2rem}',
     '.mc-modal button{padding:11px;font-size:13px}',
@@ -35,13 +50,32 @@
   ].join('');
   document.head.appendChild(style);
 
-  var widget = document.createElement('div');
-  widget.className = 'mc-account';
-  widget.innerHTML = '<span id="mc-plan">Account</span>' +
-    '<a class="admin-link" id="mc-admin" href="/admin" style="display:none">Analytics</a>' +
-    '<button class="up" id="mc-upgrade">Upgrade</button>' +
-    '<button id="mc-logout">Log out</button>';
-  document.body.appendChild(widget);
+  var slot = document.getElementById('mc-account-slot');
+  var upgradeBtn = document.createElement('button');
+  upgradeBtn.className = 'mc-upgrade';
+  upgradeBtn.id = 'mc-upgrade';
+  upgradeBtn.textContent = 'Upgrade';
+  if (slot) slot.insertBefore(upgradeBtn, slot.firstChild);
+
+  var menuBtn = document.getElementById('mc-menu-btn');
+  var menuPanel = document.getElementById('mc-menu-panel');
+  function closeMenu() {
+    if (!menuPanel) return;
+    menuPanel.classList.add('hidden');
+    if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
+  }
+  if (menuBtn && menuPanel) {
+    menuBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var willOpen = menuPanel.classList.contains('hidden');
+      menuPanel.classList.toggle('hidden', !willOpen);
+      menuBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.mc-menu')) closeMenu();
+    });
+  }
+  window.closeMcMenu = closeMenu;
 
   document.getElementById('mc-logout').addEventListener('click', function () {
     localStorage.removeItem('mc_token');
@@ -121,10 +155,19 @@
     var label = d.plan === 'admin' ? 'Admin - Unlimited'
       : d.plan === 'pro' ? 'Pro'
       : 'Free ' + (d.jobs_used || 0) + '/2';
-    var planEl = document.getElementById('mc-plan');
+    var planEl = document.getElementById('mc-account-strip');
     if (!planEl) return d;
-    planEl.innerHTML = 'Hello, <b>' +
-      (localStorage.getItem('mc_email') || 'creator') + '</b> &middot; ' + label;
+    var hello = document.createElement('span');
+    hello.textContent = 'Hello, ';
+    var email = document.createElement('b');
+    email.textContent = localStorage.getItem('mc_email') || 'creator';
+    hello.appendChild(email);
+    var pill = document.createElement('span');
+    pill.className = 'mc-plan-pill';
+    pill.textContent = label;
+    planEl.textContent = '';
+    planEl.appendChild(hello);
+    planEl.appendChild(pill);
     document.getElementById('mc-upgrade').style.display = unlimited ? 'none' : '';
     document.getElementById('mc-admin').style.display = d.plan === 'admin' ? '' : 'none';
     return d;

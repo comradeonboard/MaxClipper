@@ -33,8 +33,8 @@ class ErrorClassifier:
         if "sign in to confirm" in err_lower or "not a bot" in err_lower:
             result.update({
                 "code": "YOUTUBE_BOT_DETECTION",
-                "title": "YouTube blocked our server",
-                "cause": "This wasn’t your link or your account. YouTube blocked our server. We’ve credited this job back to you.",
+                "title": "YouTube blocked this download",
+                "cause": "YouTube asked for a bot check on the computer processing this link. This failed job will not count against your quota.",
                 "fix_action": "retry_later"
             })
         elif "private" in err_lower:

@@ -645,9 +645,11 @@
         card.querySelector('[data-role="progress-detail"]').classList.add('hidden');
         const errBanner = card.querySelector('[data-role="error-banner"]');
         errBanner.classList.remove('hidden');
-        const errorText = task.error_code === 'YOUTUBE_BOT_DETECTION'
-          ? (task.error_cause || 'This wasn’t your link or your account. YouTube blocked our server. We’ve credited this job back to you.')
-          : (task.error_cause || task.error || 'Something went wrong.');
+        const errorTitle = task.error || 'Something went wrong.';
+        const errorDetail = task.error_cause || task.error_code || '';
+        const errorText = errorDetail && errorDetail !== errorTitle
+          ? errorTitle + ' — ' + errorDetail
+          : errorTitle;
         card.querySelector('[data-role="error-text"]').textContent = errorText;
         state.pollTimer && clearInterval(state.pollTimer);
       } else if (status === 'cancelled') {
@@ -1148,7 +1150,10 @@
 
     // Wire tab clicks
     els.tabs.forEach((tab) => {
-      tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+      tab.addEventListener('click', () => {
+        switchTab(tab.dataset.tab);
+        if (window.closeMcMenu) window.closeMcMenu();
+      });
     });
     els.pasteBtn.addEventListener('click', async () => {
       try {
