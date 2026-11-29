@@ -1194,10 +1194,10 @@ async def validate_endpoint(request: Request, url: str = "", client: str = ""):
             "--socket-timeout", "20", "--js-runtimes", "node",
         ]
         if admin:
-            cmd.append("-v")
+            cmd.append("-vv")
         cmd += youtube_cookie_args()
         cmd += youtube_pot_args()
-        if client and client in ("android", "android_vr", "web", "web_safari", "mweb", "tv", "ios"):
+        if client and client in ("android", "android_vr", "web", "web_embedded", "web_safari", "mweb", "tv", "tv_embedded", "ios"):
             cmd += ["--extractor-args", f"youtube:player_client={client}"]
         cmd.append(url)
         res = await _run_subprocess_async(cmd, timeout=60.0, label="validate")
