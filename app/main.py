@@ -76,6 +76,12 @@ def serve_login():
     """Sign in / create account page."""
     return FileResponse(STATIC_DIR / "login.html")
 
+
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_favicon():
+    """Round favicon for the app."""
+    return FileResponse(STATIC_DIR / "favicon.ico")
+
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
