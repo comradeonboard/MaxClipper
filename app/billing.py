@@ -316,6 +316,8 @@ async def billing_checkout(request: Request):
 
 @billing_router.post("/api/billing/webhook")
 async def billing_webhook(request: Request):
+    if not PAYSTACK_SECRET_KEY:
+        return JSONResponse({"detail": "Payments are not configured yet."}, status_code=503)
     raw = await request.body()
     signature = request.headers.get("x-paystack-signature", "")
     expected = hmac.new(PAYSTACK_SECRET_KEY.encode(), raw, hashlib.sha512).hexdigest()
