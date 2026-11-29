@@ -16,7 +16,7 @@ window.MAXCLIPPER_CONFIG = {
 
   // Paystack public key (starts with pk_test_ or pk_live_) and a hosted
   // payment link for the Pro plan. Both are public by design.
-  paystackPublicKey: "",
+  paystackPublicKey: "pk_test_634c955abaed610b34659298b4a38cb385351dad",
   proCheckoutUrl: "https://counsel-deborah-editor-been.trycloudflare.com/login",
 
   // Demo mode shows sample numbers so you can preview the dashboard before

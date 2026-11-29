@@ -41,13 +41,23 @@ demo: false,
 > Never put a Supabase `service_role` key or a Paystack secret key in this file.
 > This file is public.
 
-## 4. Put it on GitHub Pages
+## 4. Paystack setup (for real payments)
+
+In Paystack dashboard, open **Settings -> Webhooks** and add this URL:
+
+`https://counsel-deborah-editor-been.trycloudflare.com/api/billing/webhook`
+
+Select the `charge.success`, `subscription.renewed`, `subscription.expired`, `subscription.cancelled` and `invoice.payment_failed` events. The webhook is what upgrades a user after payment.
+
+The ₦5,000 monthly plan code is stored privately on the app server, never in this public site.
+
+## 5. Put it on GitHub Pages
 
 1. GitHub repo → **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 2. Push this branch. The workflow in `.github/workflows/deploy-pages.yml` publishes the `site/` folder.
 3. Your site will be at `https://comradeonboard.github.io/MaxClipper/`.
 
-## 5. What still needs to be built
+## 6. What still needs to be built
 
 The dashboard currently **reads** from Supabase. The video app still needs to **write** to it:
 
