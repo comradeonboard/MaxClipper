@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -47,7 +48,13 @@ sys.path.insert(0, str(REPO_ROOT))
 
 import requests  # noqa: E402
 
-from app.main import ProcessRequest, run_processing_pipeline, tasks_state  # noqa: E402
+from app.main import (  # noqa: E402
+    ProcessRequest,
+    clear_cancel_hook,
+    register_cancel_hook,
+    run_processing_pipeline,
+    tasks_state,
+)
 from app.config import YOUTUBE_COOKIES_PATH  # noqa: E402
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
@@ -60,6 +67,8 @@ TERMINAL = ("completed", "failed", "cancelled", "interrupted")
 
 _last_posted: dict[str, tuple] = {}
 _cleanup_at = 0.0
+_forced_cancels: set[str] = set()
+_cancel_watch_stop = threading.Event()
 
 
 def now_iso() -> str:
@@ -179,6 +188,33 @@ def cancel_requested(task_id: str) -> bool:
         "&metadata->>task_id=eq." + quote(str(task_id)) + "&limit=1"
     )
     return status == 200 and bool(rows)
+
+
+def kill_child_processes() -> None:
+    """Stop FFmpeg/yt-dlp children so a cancelled job frees the worker now."""
+    try:
+        subprocess.run(
+            ["pkill", "-TERM", "-P", str(os.getpid())],
+            capture_output=True,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
+def cancel_watch_loop(task_id: str) -> None:
+    while not _cancel_watch_stop.wait(1):
+        try:
+            if cancel_requested(task_id) or task_id in _forced_cancels:
+                _forced_cancels.add(task_id)
+                print(f"[worker] cancel detected {task_id}; stopping render", flush=True)
+                if task_id in tasks_state:
+                    tasks_state[task_id]["status"] = "cancelled"
+                    tasks_state[task_id]["message"] = "Cancelled by user."
+                kill_child_processes()
+                return
+        except Exception:
+            traceback.print_exc()
 
 
 def status_signature(state: dict) -> tuple:
@@ -323,6 +359,20 @@ def process_job(row: dict, meta: dict) -> None:
     }
     tasks_state[task_id] = base_state
 
+    _forced_cancels.discard(task_id)
+    _cancel_watch_stop.clear()
+    register_cancel_hook(
+        task_id,
+        lambda: cancel_requested(task_id) or task_id in _forced_cancels,
+    )
+    watcher = threading.Thread(
+        target=cancel_watch_loop,
+        args=(task_id,),
+        daemon=True,
+        name=f"cancel-watch-{task_id}",
+    )
+    watcher.start()
+
     # Do not pass user_id: quota is charged only after clips are uploaded.
     thread = threading.Thread(
         target=run_processing_pipeline,
@@ -347,8 +397,14 @@ def process_job(row: dict, meta: dict) -> None:
         time.sleep(2)
 
     thread.join()
+    _cancel_watch_stop.set()
+    clear_cancel_hook(task_id)
     state = dict(tasks_state.get(task_id, base_state))
-    cancelled = cancel_requested(task_id) or state.get("status") == "cancelled"
+    cancelled = (
+        cancel_requested(task_id)
+        or task_id in _forced_cancels
+        or state.get("status") == "cancelled"
+    )
 
     if cancelled:
         state.update({
