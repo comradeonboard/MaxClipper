@@ -115,9 +115,12 @@
   });
 
   fetch('/api/billing/status').then(function (r) { return r.json(); }).then(function (d) {
-    var label = d.plan === 'pro' ? 'Pro' : 'Free ' + (d.jobs_used || 0) + '/2';
+    var unlimited = d.plan === 'pro' || d.plan === 'admin';
+    var label = d.plan === 'admin' ? 'Admin - Unlimited'
+      : d.plan === 'pro' ? 'Pro'
+      : 'Free ' + (d.jobs_used || 0) + '/2';
     document.getElementById('mc-plan').innerHTML = 'Hello, <b>' +
       (localStorage.getItem('mc_email') || 'creator') + '</b> &middot; ' + label;
-    document.getElementById('mc-upgrade').style.display = d.plan === 'pro' ? 'none' : '';
+    document.getElementById('mc-upgrade').style.display = unlimited ? 'none' : '';
   }).catch(function () {});
 })();

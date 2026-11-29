@@ -128,9 +128,21 @@ def paid_until(user_id: str):
         return None
 
 
+def is_admin_email(email: str) -> bool:
+    """Admins listed in Supabase get unlimited free access to the tool."""
+    if not email:
+        return False
+    status, rows = sb_get(
+        "/rest/v1/admin_emails?select=email&email=eq." + quote(str(email).strip().lower())
+    )
+    return status == 200 and bool(rows)
+
+
 def access_info(user: dict, profile: dict):
-    until = paid_until(user["id"])
     used = job_count(user["id"])
+    if is_admin_email(user.get("email", "")):
+        return True, "admin", None, used
+    until = paid_until(user["id"])
     if until and until > datetime.now(timezone.utc):
         return True, "pro", until.isoformat(), used
     if used < FREE_JOBS:
